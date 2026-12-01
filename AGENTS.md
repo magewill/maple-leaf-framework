@@ -1,4 +1,29 @@
-# AGENTS.md
+# AGENTS.md — Maple Leaf Framework
+
+规则唯一事实源：`.specify/memory/constitution.md`（原则 I–VIII、附加约束 §1–§9、质量门禁）。本文件只保留**每次会话都必须可见的红线**与高频命令，规则本体不在此复制——新增规则请写宪法，不要追加到这里。
+
+## 常驻红线（违反即回滚，判据见宪法对应条款）
+
+- **目录结构**（原则 VIII）：顶层骨架、根目录文件（`README.md`、`LICENSE`、`AGENTS.md` 等）与模块内 Maven 布局固定；依赖升级后若既有结构仍满足需求，不得借"适配新版本"重排目录、包路径或文件结构；确需改动须附必要性证明并同步 POM/文档/引用。
+- **公共契约**（原则 II）：公开注解、DTO/协议字段、方法签名、配置键、异常语义不得无意改变；破坏性变更须版本升级 + 迁移说明。
+- **不过度设计**（附加约束 §8）：不新增仅一处使用的抽象、未被调用的公共 API、投机性配置开关。
+
+## 命令
+
+```bash
+mvn clean install -DskipTests    # 全量编译，ErrorProne + NullAway 无错误才算通过
+```
+
+单模块验证用 `mvn test -pl <module> -am`；完整提交前门禁见宪法「开发流程与质量门禁」§4。
+
+## 需要细则时读哪里
+
+| 场景 | 读 |
+| --- | --- |
+| 写/改 Java 代码：命名、异常、双配置源、空值、测试门槛 | `.specify/memory/constitution.md` |
+| 改某个中间件模块 | `<模块>/AGENTS.md`、`docs/<模块名>开发手册.md` |
+| 走 `/speckit.*` 规格流程（spec/plan/tasks、CR、history） | 宪法 + `.codebuddy/rules/spec-layout/RULE.mdc` |
+| 版本与依赖疑问 | 根 `pom.xml`（`README.md` 版本表可能滞后） |
 
 <!-- BEGIN token-budget concise-mode -->
 <!-- toggled: 2026-12-01T18:02:32+08:00 -->

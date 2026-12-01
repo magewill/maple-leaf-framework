@@ -98,7 +98,7 @@
 
 目录结构是对外可见的坐标契约，改动会破坏下游依赖坐标、构建脚本、文档索引与工具链配置，回滚成本远高于收益，因此**不得随意更改**；确需修改时必须给出足够理由并完成同步。
 
-- 顶层骨架固定，不得擅自新增、重命名、移动或删除：根 `pom.xml`、`leaf-base-*` 模块目录、`leaf-framework`、`config/`、`docs/`、`specs/`、`src/`、`.github/`、`.specify/`、`.codebuddy/`、`.qoder/`。
+- 顶层骨架与根目录文件固定，不得擅自新增、重命名、移动或删除：根 `pom.xml`、`README.md`、`LICENSE`、`AGENTS.md`、`leaf-base-*` 模块目录、`leaf-framework`、`config/`、`docs/`、`specs/`、`src/`、`.github/`、`.specify/`、`.codebuddy/`、`.qoder/`。
 - 模块内部布局固定：`pom.xml`、`AGENTS.md`、`src/main/java`（按包分层）、`src/main/resources`（含 `META-INF/`）、`src/test/java`、`src/test/resources`；禁止新增与 Maven 约定并列的源码目录。
 - 新能力优先落入既有模块的既有分包；仅当满足原则 I 的"一能力一模块"边界时才新建模块目录。
 - `docs/` 每模块一份 `<模块名>开发手册.md`，与模块目录名一一对应；`specs/<三位序号>-<主题>/` 骨架（`spec.md`/`plan.md`/`tasks.md`/`research.md`/`data-model.md`/`contracts/`/`quickstart.md`/`changes/`/`history/`）按 spec-layout 规则维护，不得另建替代目录。
@@ -109,7 +109,7 @@
 
 ## 附加约束（技术栈与依赖治理）
 
-1. 基线版本：JDK 21、Spring Boot 4.2.x、Spring Framework 7.x、Spring Cloud 2025.1.x、Spring Cloud Alibaba 2025.1.x；不得自行降级主版本。
+1. 基线版本：JDK 21、Spring Boot 4.2.x、Spring Framework 7.x、Spring Cloud 2026.0.x、Spring Cloud Alibaba 2025.1.x；不得自行降级主版本。
 2. 依赖版本只在根 POM `<properties>` 声明；冲突覆盖必须位于 `spring-boot-dependencies` 之前并附中文注释说明"解决哪两个组件的冲突"。**不得删除已有的冲突覆盖**，它们是踩坑后的沉淀。
 3. 新增第三方依赖必须说明：用途、是否与现有依赖重叠、体积/传递依赖影响、能否用现有封装替代。
 4. 禁止重复造轮子：不为已有能力再包一层抽象；仅当逻辑被两处以上复用或能显著降低复杂度时才抽取新类型。
@@ -137,6 +137,7 @@
 ## Governance
 
 - 本宪法优先于其它开发约定；`docs/` 手册与模块 `AGENTS.md` 是其细化，冲突以宪法为准。
+- 根 `AGENTS.md` 只承载路由与常驻红线摘要，**不构成独立规则来源**：新增或修改规则一律写入本宪法，不得只写进 `AGENTS.md`；修订本宪法时须同步核对根 `AGENTS.md` 的红线是否仍然准确。
 - 评审必须校验全部原则与附加约束，重点复核"稳定契约优先""统一响应与统一异常""测试与静态检查门槛""目录结构稳定"。
 - 修订流程：提出动机 → 影响面分析（模块、公共契约、下游兼容性、目录结构）→ 更新本文件与相关 `AGENTS.md`/手册 → 在 PR 中记录。
 - 版本语义：**MAJOR** 移除或重定义原则、引入不兼容约束；**MINOR** 新增原则/章节或实质性扩展；**PATCH** 措辞澄清与非语义修正。
@@ -147,8 +148,9 @@
 
 | 版本 | 日期 | 类型 | 变更 |
 | --- | --- | --- | --- |
+| 1.6.2 | 2026-12-01 | PATCH | 修正附加约束 §1 基线：Spring Cloud `2025.1.x` → `2026.0.x`（与根 POM 的 `2026.0.0` 对齐）；原则 VIII 顶层骨架补入根目录文件（`README.md`、`LICENSE`、`AGENTS.md`）；Governance 明确根 `AGENTS.md` 仅为路由与红线摘要、不构成独立规则来源 |
 | 1.6.1 | 2026-12-01 | PATCH | 就地压缩：合并提交前检查清单中重复的原则复述（改为按 II/IV/VIII 与附加约束 §8/§9 引用核对）；去重原则 I/VIII 与 §5 的重叠；精简示例括注。规则集合与全部编号不变 |
 | 1.6.0 | 2026-12-01 | MINOR | 原则 VIII 扩展「依赖升级不是重构许可」：外部依赖升级后，既有目录结构、包路径与代码若仍满足需求，不得以"适配新版本"为由改动既有目录与文件结构；升级仅覆盖不兼容处并逐处可追溯，例外须按必要性证明流程处理 |
 | 1.5.0 | 2026-12-01 | MINOR | 新增原则 VIII「目录结构稳定」：目录骨架固定，变更须附必要性证明、同步 POM/文档/引用并说明下游坐标影响；同批压缩全文（I–VII、附加约束 §1–§9、开发流程 §1–§6 编号与语义不变） |
 
-**Version**: 1.6.1 | **Ratified**: 2026-10-21 | **Last Amended**: 2026-12-01
+**Version**: 1.6.2 | **Ratified**: 2026-10-21 | **Last Amended**: 2026-12-01
