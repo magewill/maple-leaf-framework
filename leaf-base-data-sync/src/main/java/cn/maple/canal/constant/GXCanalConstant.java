@@ -52,7 +52,7 @@ public class GXCanalConstant {
     /**
      * Startup hint: keys read while the context is being assembled only take effect after a restart.
      */
-    public static final String ASSEMBLY_RESTART_HINT = "Canal assembly-time keys (mq-type, config-source, "
+    public static final String ASSEMBLY_RESTART_HINT = "Canal assembly-time keys (mq-type, "
             + "queue/exchange/routing-key, concurrency, rocketmq topic/consumer-group) only take effect after restart";
 
     private GXCanalConstant() {

@@ -2,13 +2,14 @@ package cn.maple.canal.integration;
 
 import cn.hutool.core.lang.Dict;
 import cn.maple.canal.config.GXCanalConfig;
-import cn.maple.canal.config.GXCanalPropertiesConfig;
 import cn.maple.canal.config.GXCanalRocketMQConfig;
 import cn.maple.canal.config.GXCanalRocketMQDependencyConfig;
 import cn.maple.canal.dto.GXCanalDataDto;
 import cn.maple.canal.listener.GXCanalRabbitMQListener;
 import cn.maple.canal.listener.GXCanalRocketMQListener;
 import cn.maple.canal.metrics.GXCanalConsumeStatistics;
+import cn.maple.canal.properties.local.GXLocalCanalProperties;
+import cn.maple.canal.properties.nacos.GXNacosCanalProperties;
 import cn.maple.canal.service.GXProcessCanalDataService;
 import cn.maple.canal.service.impl.GXCanalMessageParseServiceImpl;
 import cn.maple.canal.service.impl.GXDefaultProcessCanalDataServiceImpl;
@@ -99,8 +100,9 @@ class GXCanalConsumerSpringBootTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties
-    @Import({GXCanalPropertiesConfig.class, GXCanalConfig.class, GXCanalRocketMQConfig.class,
-            GXCanalRocketMQDependencyConfig.class, GXCanalMessageParseServiceImpl.class,
+    @Import({GXLocalCanalProperties.class, GXNacosCanalProperties.class, GXCanalConfig.class,
+            GXCanalRocketMQConfig.class, GXCanalRocketMQDependencyConfig.class,
+            GXCanalMessageParseServiceImpl.class,
             GXDefaultProcessCanalDataServiceImpl.class, GXCanalHandlerResolver.class,
             GXCanalConsumeStatistics.class, GXCanalLogThrottle.class, GXCanalRabbitMQFailureHandler.class,
             GXCanalRocketMQFailureHandler.class, GXCanalRabbitMQListener.class, GXCanalRocketMQListener.class})

@@ -37,11 +37,6 @@
       "description": "Whether consumer side infrastructure is assembled at all."
     },
     {
-      "name": "canal.config-source",
-      "type": "java.lang.String",
-      "description": "Configuration source: local, nacos or blank for class path detection."
-    },
-    {
       "name": "canal.retry.max-attempts",
       "type": "java.lang.Integer",
       "defaultValue": 3,
@@ -110,23 +105,6 @@
         {
           "value": "rocketmq",
           "description": "RocketMQ based consumption; requires leaf-base-rocketmq on the class path."
-        }
-      ]
-    },
-    {
-      "name": "canal.config-source",
-      "values": [
-        {
-          "value": "local",
-          "description": "Values come from the application environment."
-        },
-        {
-          "value": "nacos",
-          "description": "Values are expected from a Nacos configuration source."
-        },
-        {
-          "value": "auto",
-          "description": "Class path detection, the historical behaviour."
         }
       ]
     },

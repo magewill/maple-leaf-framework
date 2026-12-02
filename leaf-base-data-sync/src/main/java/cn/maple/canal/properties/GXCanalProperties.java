@@ -6,8 +6,10 @@ import lombok.Data;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 
 /**
- * Shared Canal consumer properties. Bound from the {@code canal} prefix by
- * {@link cn.maple.canal.config.GXCanalPropertiesConfig}.
+ * Shared Canal consumer properties. Bound from the {@code canal} prefix by either
+ * {@link cn.maple.canal.properties.local.GXLocalCanalProperties} or
+ * {@link cn.maple.canal.properties.nacos.GXNacosCanalProperties}, depending on whether Nacos
+ * configuration support is on the class path.
  *
  * <p>Values are read by consumer threads while Spring may rebind them (for example after a Nacos
  * configuration refresh triggered by {@code ConfigurationPropertiesRebinder}). Every mutable field is
@@ -43,11 +45,6 @@ public class GXCanalProperties {
      * Whether the consumer side is assembled at all.
      */
     private volatile boolean consumerEnabled = true;
-
-    /**
-     * Explicit configuration source: {@code local}, {@code nacos} or blank for class path detection.
-     */
-    private volatile String configSource = "";
 
     /**
      * Upper bound of the resolved handler cache.

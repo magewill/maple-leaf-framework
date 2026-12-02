@@ -23,9 +23,9 @@
     *   `canalQueueName`: Canal 消息队列的名称 (默认: "canalQueue")。
     *   `exchangeName`: RabbitMQ 交换机的名称 (默认: "exchange.fanout.canal")。
     *   `routingKey`: RabbitMQ 路由键 (默认: "canal.example.exchange.routingkey")。
-    *   新增：`mqType` (默认 `RABBITMQ`)、`consumerEnabled` (默认 `true`)、`configSource`、`handlerCacheSize`、`handlerMissLogLevel`，以及 `retry.maxAttempts`、`deadLetter.*`、`rocketmq.*` 三组嵌套配置（见 §6）。
-*   **`GXLocalCanalProperties` / `GXNacosCanalProperties`**: 两种配置来源的载体类，均由 `GXCanalPropertiesConfig` 按条件创建，二者互斥，同一时刻只有一个 `GXCanalProperties` Bean。
-    *   配置来源由 `canal.config-source=local|nacos` 显式选择；未配置时保持既有行为（类路径存在 Nacos 配置注解则用 Nacos 变体，否则用本地变体）。
+    *   新增：`mqType` (默认 `RABBITMQ`)、`consumerEnabled` (默认 `true`)、`handlerCacheSize`、`handlerMissLogLevel`，以及 `retry.maxAttempts`、`deadLetter.*`、`rocketmq.*` 三组嵌套配置（见 §6）。
+*   **`GXLocalCanalProperties` / `GXNacosCanalProperties`**: 两种配置来源的载体类，均通过 `@Component` + 类路径条件互斥装配，同一时刻只有一个 `GXCanalProperties` Bean。
+    *   配置来源由类路径判定：存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（从 Nacos 的 `canal.yml` 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）；不提供 `canal.config-source` 开关。
     *   启动日志会打印实际生效来源、MQ 类型与关键容量参数。
 
 ### 2.2. RabbitMQ 配置 (`GXCanalConfig`)
@@ -302,7 +302,6 @@ rocketmq:
 | --- | --- | --- |
 | `canal.mq-type` | `rabbitmq` | 消息中间件类型 |
 | `canal.consumer-enabled` | `true` | 是否装配消费侧 |
-| `canal.config-source` | 空（类路径探测） | `local` / `nacos` |
 | `canal.concurrency-count` | `10` | RabbitMQ 并发消费者数 |
 | `canal.canal-queue-name` | `canalQueue` | 主队列名 |
 | `canal.exchange-name` | `exchange.fanout.canal` | 交换机名 |

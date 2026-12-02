@@ -2,10 +2,11 @@ package cn.maple.canal.integration;
 
 import cn.hutool.core.lang.Dict;
 import cn.maple.canal.config.GXCanalConfig;
-import cn.maple.canal.config.GXCanalPropertiesConfig;
 import cn.maple.canal.dto.GXCanalDataDto;
 import cn.maple.canal.listener.GXCanalRabbitMQListener;
 import cn.maple.canal.metrics.GXCanalConsumeStatistics;
+import cn.maple.canal.properties.local.GXLocalCanalProperties;
+import cn.maple.canal.properties.nacos.GXNacosCanalProperties;
 import cn.maple.canal.service.GXProcessCanalDataService;
 import cn.maple.canal.service.impl.GXCanalMessageParseServiceImpl;
 import cn.maple.canal.service.impl.rabbit.GXCanalRabbitMQFailureHandler;
@@ -147,9 +148,10 @@ class GXCanalRabbitRealBrokerTest {
     @EnableAutoConfiguration
     @EnableConfigurationProperties
     @ComponentScan(basePackages = "cn.maple.rabbitmq.service")
-    @Import({GXRabbitMQConfig.class, GXCanalPropertiesConfig.class, GXCanalConfig.class,
-            GXCanalMessageParseServiceImpl.class, GXCanalHandlerResolver.class, GXCanalConsumeStatistics.class,
-            GXCanalLogThrottle.class, GXCanalRabbitMQFailureHandler.class, GXCanalRabbitMQListener.class})
+    @Import({GXRabbitMQConfig.class, GXLocalCanalProperties.class, GXNacosCanalProperties.class,
+            GXCanalConfig.class, GXCanalMessageParseServiceImpl.class, GXCanalHandlerResolver.class,
+            GXCanalConsumeStatistics.class, GXCanalLogThrottle.class, GXCanalRabbitMQFailureHandler.class,
+            GXCanalRabbitMQListener.class})
     static class BrokerConfig {
         @Bean
         GXRabbitMQProperties gxRabbitMQProperties() {

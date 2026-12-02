@@ -134,18 +134,17 @@ mvn -o -B -pl leaf-base-data-sync test -Dtest="GXCanalHandlerResolverTest,GXCana
 
 ---
 
-## 8. V8 配置源四组合（SC-013 / FR-045）
+## 8. V8 配置源类路径判定（SC-013 / FR-045）
 
 用例：`GXCanalPropertiesBindingTest`
 
 | 类路径 | `canal.config-source` | 期望装配 | 期望启动日志 |
 | --- | --- | --- | --- |
-| 有 nacos 注解类 | 未配置 | Nacos 变体 | `config source: NACOS` |
-| 有 nacos 注解类 | `local` | 本地变体（显式覆盖类路径探测） | `config source: LOCAL` |
-| 无 nacos 注解类（FilteredClassLoader） | 未配置 | 本地变体 | `config source: LOCAL` |
-| 无 nacos 注解类 | `nacos` | 启动失败并提示类路径缺少 Nacos 支持 | — |
+| 有 nacos 注解类 | 任意值或缺省 | Nacos 变体 | `config source: NACOS` |
+| 无 nacos 注解类（FilteredClassLoader） | 任意值或缺省 | 本地变体 | `config source: LOCAL` |
 
-同时断言：四种组合下 `canal.canal-queue-name` 等键的绑定值来自 `Environment`（用 `ApplicationContextRunner#withPropertyValues` 覆盖后能在 Bean 中读到），确保"绑定入口真实生效"（修复 E-11）。
+同时断言：`canal.config-source` 不再影响装配；`canal.canal-queue-name` 等键的绑定值来自 `Environment`
+（用 `ApplicationContextRunner#withPropertyValues` 覆盖后能在 Bean 中读到），确保"绑定入口真实生效"（修复 E-11）。
 
 ---
 

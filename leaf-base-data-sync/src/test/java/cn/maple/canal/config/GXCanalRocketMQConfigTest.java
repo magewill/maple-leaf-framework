@@ -2,6 +2,8 @@ package cn.maple.canal.config;
 
 import cn.maple.canal.metrics.GXCanalConsumeStatistics;
 import cn.maple.canal.properties.GXCanalProperties;
+import cn.maple.canal.properties.local.GXLocalCanalProperties;
+import cn.maple.canal.properties.nacos.GXNacosCanalProperties;
 import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Exchange;
@@ -17,9 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class GXCanalRocketMQConfigTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(GXCanalPropertiesConfig.class, GXCanalConfig.class,
-                    GXCanalRocketMQConfig.class, GXCanalRocketMQDependencyConfig.class, StatisticsConfig.class,
-                    BindingSupport.class);
+            .withUserConfiguration(GXLocalCanalProperties.class, GXNacosCanalProperties.class,
+                    GXCanalConfig.class, GXCanalRocketMQConfig.class, GXCanalRocketMQDependencyConfig.class,
+                    StatisticsConfig.class, BindingSupport.class)
+            .withPropertyValues("spring.profiles.active=default");
 
     @Test
     void shouldNotDeclareAmqpInfrastructureWhenRocketMqSelected() {

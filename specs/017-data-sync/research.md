@@ -16,12 +16,17 @@
 
 ## D-02 配置绑定入口与双配置源
 
-- **Decision**: 以 Spring Boot 标准 `@ConfigurationProperties(prefix="canal")` 作为 `canal.*` 的**唯一**绑定入口；配置**来源**由显式开关 `canal.config-source=local|nacos` 控制，`matchIfMissing` 保持"类路径探测"这一既有行为等价物；启动时 INFO 打印"实际生效来源 + 关键默认值（不含密钥）"。`@NacosConfigurationProperties` 仅在处理器类真实存在（`@ConditionalOnClass` 指向 `com.alibaba.nacos.spring.context.annotation.config.NacosConfigurationProperties` 之类处理器所属类型）时作为附加路径保留，否则不参与绑定。
-- **Rationale**: 实测 `leaf-base-rabbitmq`（compile 依赖）已传递带入 `leaf-base-nacos`，因此 `@ConditionalOnMissingClass("com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties")` **当前恒为 false**——本地变体从未装配；而 Nacos 变体只有注解、依赖树中无对应注解处理器，`canal.*` 实际从未绑定，全部走常量默认值（E-11、E-12 的直接后果）。以标准绑定入口替换"注解处理器依赖"是唯一能让 `config/<profile>/canal.yml`（外置、由下游通过 Spring 配置导入加载）真正生效的方式，同时兼容 Spring Cloud Alibaba 的 `spring.config.import=nacos:` 路径。
+- **Decision**: `canal.*` 由标准 `@ConfigurationProperties(prefix="canal")` 绑定；配置来源按类路径判定：存在
+  `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配 `GXNacosCanalProperties`
+  （由 `@NacosConfigurationProperties` 从 Nacos `canal.yml` 导入，标准绑定作为 Environment 兜底），
+  否则装配 `GXLocalCanalProperties`（由 `@PropertySource` 导入 `classpath:/${spring.profiles.active}/canal.yml`）。
+  不提供 `canal.config-source` 开关（CR-20261202-062）。
+- **Rationale**: 与 `leaf-base-rocketmq` 的既有模式一致，来源由类路径能力决定，避免同一框架出现两套来源选择机制；
+  显式开关需要额外的装配类与校验器，且与"实际导入的配置文件"脱节，属过度设计（附加约束 §8）。
 - **Alternatives considered**:
-  - 保留 `@PropertySource("classpath:/${spring.profiles.active}/canal.yml")`：该路径在仓库中不存在（`canal.yml` 位于外置 `config/`），`ignoreResourceNotFound=false` 还会让缺失直接启动失败。
-  - 统一改成 Nacos 单源：破坏无 Nacos 环境的可用性（宪法 §I"缺少其它基础设施时可用"）。
-  - 直接把默认值改成 `local`：会改变已发布行为（部分下游确实在使用 Nacos），违反 §IV 护栏①。
+  - 显式 `canal.config-source=local|nacos` 开关：曾实现，因上述原因移除，见 CR-20261202-062。
+  - 仅保留本地 `@PropertySource`：无法利用 Nacos 配置导入。
+  - 仅保留 Nacos 单源：破坏无 Nacos 环境的可用性（宪法 §I"缺少其它基础设施时可用"）。
 
 ## D-03 处理器路由：启动期不可变快照 + 有界缓存（含负结果）
 

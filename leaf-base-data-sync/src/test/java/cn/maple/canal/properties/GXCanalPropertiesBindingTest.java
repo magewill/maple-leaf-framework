@@ -1,7 +1,6 @@
 package cn.maple.canal.properties;
 
 import cn.maple.canal.config.GXCanalConfig;
-import cn.maple.canal.config.GXCanalPropertiesConfig;
 import cn.maple.canal.enums.GXCanalMqTypeEnums;
 import cn.maple.canal.metrics.GXCanalConsumeStatistics;
 import cn.maple.canal.properties.local.GXLocalCanalProperties;
@@ -12,6 +11,7 @@ import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 
@@ -22,7 +22,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GXCanalPropertiesBindingTest {
@@ -30,7 +29,8 @@ class GXCanalPropertiesBindingTest {
             "com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties";
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(GXCanalPropertiesConfig.class, BindingSupport.class);
+            .withUserConfiguration(CanalPropertiesConfig.class, BindingSupport.class)
+            .withPropertyValues("spring.profiles.active=default");
 
     @Test
     void shouldUseNacosVariantWhenNacosIsOnClassPath() {
@@ -42,10 +42,10 @@ class GXCanalPropertiesBindingTest {
     }
 
     @Test
-    void shouldHonourExplicitLocalSource() {
+    void shouldIgnoreConfigSourceKeyBecauseSelectionIsClasspathBased() {
         contextRunner.withPropertyValues("canal.config-source=local").run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(GXCanalProperties.class)).isInstanceOf(GXLocalCanalProperties.class);
+            assertThat(context.getBean(GXCanalProperties.class)).isInstanceOf(GXNacosCanalProperties.class);
         });
     }
 
@@ -53,23 +53,15 @@ class GXCanalPropertiesBindingTest {
     void shouldUseLocalVariantWhenNacosIsAbsent() {
         contextRunner.withClassLoader(new FilteredClassLoader(NACOS_ANNOTATION)).run(context -> {
             assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(GXCanalProperties.class);
             assertThat(context.getBean(GXCanalProperties.class)).isInstanceOf(GXLocalCanalProperties.class);
+            assertThat(context.getEnvironment().getProperty("canal.test-marker")).isEqualTo("local-source");
         });
     }
 
     @Test
-    void shouldFailFastWhenNacosRequestedButUnavailable() {
-        contextRunner.withClassLoader(new FilteredClassLoader(NACOS_ANNOTATION))
-                .withPropertyValues("canal.config-source=nacos").run(context -> {
-                    assertNotNull(context.getStartupFailure());
-                    assertThat(context.getStartupFailure().getMessage()).contains("canal.config-source");
-                });
-    }
-
-    @Test
     void shouldBindExistingAndNewKeys() {
-        contextRunner.withPropertyValues(
-                "canal.config-source=local",
+        contextRunner.withClassLoader(new FilteredClassLoader(NACOS_ANNOTATION)).withPropertyValues(
                 "canal.canal-queue-name=customQueue",
                 "canal.exchange-name=custom.exchange",
                 "canal.routing-key=custom.routing",
@@ -130,11 +122,12 @@ class GXCanalPropertiesBindingTest {
     @Test
     void shouldKeepAssemblyTimeKeysUntilRestart() {
         new ApplicationContextRunner()
-                .withUserConfiguration(GXCanalPropertiesConfig.class, BindingSupport.class,
+                .withUserConfiguration(CanalPropertiesConfig.class, BindingSupport.class,
                         GXCanalConfig.class, StatisticsConfig.class)
+                .withClassLoader(new FilteredClassLoader(NACOS_ANNOTATION))
                 .withBean(cn.maple.rabbitmq.service.GXSendRabbitMQService.class,
                         () -> org.mockito.Mockito.mock(cn.maple.rabbitmq.service.GXSendRabbitMQService.class))
-                .withPropertyValues("canal.config-source=local", "canal.canal-queue-name=queue-a")
+                .withPropertyValues("spring.profiles.active=default", "canal.canal-queue-name=queue-a")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertEquals("queue-a", context.getBean(GXCanalConfig.CanalRabbitTopology.class).queue());
@@ -145,6 +138,11 @@ class GXCanalPropertiesBindingTest {
                     assertEquals("queue-a", context.getBean(GXCanalConfig.CanalRabbitTopology.class).queue(),
                             "an assembly-time key must not be applied without a restart");
                 });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import({GXLocalCanalProperties.class, GXNacosCanalProperties.class})
+    static class CanalPropertiesConfig {
     }
 
     @Configuration(proxyBeanMethods = false)

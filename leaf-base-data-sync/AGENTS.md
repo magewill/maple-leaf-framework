@@ -31,22 +31,22 @@
 3. 解析与分发：`GXCanalMessageParseServiceImpl#parse` 单次解析载荷（支持单个 JSON 对象与 JSON 数组），DDL 事件跳过，其余按 `database + table` 定位处理 Bean 并按 `INSERT`/`UPDATE`/`DELETE` 分发。
 4. 结局判定：每条事件落到 `成功 / 跳过 / 可重试失败 / 不可重试失败` 之一，由 `GXCanalFailureHandler` 决定重投或死信；重投必须等到结算结果（未 accepted 时原消息拒绝进死信，禁止发后不管）；处理器异常不得被吞掉——单个对象载荷上抛，数组载荷按元素转为可重试失败（见 §9 红线 1/10）。
 5. 扩展点：`GXProcessCanalDataService` 面向业务，命名约定为 `database_table_Service` 驼峰 Bean 名，未命中回退 `defaultProcessCanalDataService`。
-6. 配置：`canal.*` 统一由标准 `@ConfigurationProperties` 绑定；配置来源由 `canal.config-source=local|nacos` 显式选择，缺省保持既有类路径探测行为。
+6. 配置：`canal.*` 统一由标准 `@ConfigurationProperties` 绑定；配置来源按类路径判定——存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（`canal.yml` 从 Nacos 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）；不提供 `canal.config-source` 开关。
 7. 可观测：`GXCanalConsumeStatistics` 提供线程安全计数，有 `MeterRegistry` 时暴露 `canal.consumer.*` Gauge。
 
 本模块不负责 Canal Server 运维、业务幂等实现、跨系统编排、顺序/事务消息、跨 MQ 双跑，也不复用 `leaf-base-rocketmq` 的 `GXCdc*` 事件模型作为 Canal 分发主路径。
 
 ## 2. 目录职责
 
-1. `config`：`GXCanalPropertiesConfig`（配置源互斥装配）、`GXCanalConfig`（RabbitMQ 拓扑声明：交换/队列/绑定/死信 + 容量日志；自定义拓扑请关闭 `canal.consumer-enabled` 而非覆盖同名 Bean）、`GXCanalRocketMQConfig`（必填项校验）、`GXCanalRocketMQDependencyConfig`（缺依赖 fail-fast）。
+1. `config`：`GXCanalConfig`（RabbitMQ 拓扑声明：交换/队列/绑定/死信 + 容量日志；自定义拓扑请关闭 `canal.consumer-enabled` 而非覆盖同名 Bean）、`GXCanalRocketMQConfig`（必填项校验）、`GXCanalRocketMQDependencyConfig`（缺依赖 fail-fast）。
 2. `constant`：默认值、消息头名、操作名、结局相关常量（`GXCanalConstant`）。
 3. `dto`：`GXCanalDataDto` 事件载体；`dto/inner` 存放结构化解析结果 `GXCanalParseResultInnerDto`。
 4. `enums`：`GXCanalOutcomeEnums`（四类结局）、`GXCanalMqTypeEnums`（中间件类型）。
 5. `exception`：`GXCanalMessageRejectedException`（RabbitMQ 拒绝进死信）、`GXCanalMessageRetryRequestedException`（RocketMQ 重投）。
 6. `listener`：`GXCanalRabbitMQListener`、`GXCanalRocketMQListener`。
 7. `metrics`：`GXCanalConsumeStatistics`。
-8. `properties`：`GXCanalProperties` 及 `retry`/`deadLetter`/`rocketmq` 三组嵌套配置、来源校验器。
-9. `properties/local`、`properties/nacos`：两种配置来源的载体类（由 `GXCanalPropertiesConfig` 创建，不再参与组件扫描）。
+8. `properties`：`GXCanalProperties` 及 `retry`/`deadLetter`/`rocketmq` 三组嵌套配置。
+9. `properties/local`、`properties/nacos`：两种配置来源的载体类，各自通过 `@Component` + 类路径条件互斥装配，并由自身注解导入 `canal.yml`。
 10. `service`：解析契约与表级处理扩展契约；`service/support` 存放 `GXCanalHandlerResolver`（路由快照 + 有界缓存）、`GXCanalFailureHandler`（失败处置端口）与 `GXCanalLogThrottle`（热路径日志节流，见 §9 红线 9）。
 11. `service/impl`：解析实现与默认兜底实现；`service/impl/rabbit`、`service/impl/rocketmq` 存放两套失败处置实现。
 12. `src/test`：单元 + 装配 + 端到端测试；行为改动必须同步补齐用例。
@@ -81,8 +81,8 @@
     - 载荷只解析一次；数组载荷按元素逐个产出结局。
 2. 修改 `GXCanalRabbitMQListener`、`GXCanalRocketMQListener` 或 `GXCanalConfig` 时，必须评估是否影响队列名、交换机名、路由键、
    并发消费者、死信目的地、注解绑定方式与条件装配；**监听器 Bean 不得加 `@Lazy`**（会导致端点不注册）。
-3. 修改 `GXLocalCanalProperties` / `GXNacosCanalProperties` / `GXCanalPropertiesConfig` 时，必须确认 `canal.config-source`
-   的四种组合（有/无 Nacos 类路径 × 默认/显式）装配结果与启动日志一致。
+3. 修改 `GXLocalCanalProperties` / `GXNacosCanalProperties` 时，必须确认两种类路径组合（有/无 Nacos 配置注解）
+   的互斥装配结果与启动日志一致，且不得重新引入 `canal.config-source` 开关。
 4. 修改 `GXCanalDataDto`、`GXProcessCanalDataService` 或 `GXCanalMessageParseService`
    这类对外契约时，必须优先考虑兼容性：`parseMessage(String)` 签名与 `Dict` 返回语义不得改变，新增能力通过 `parse` 提供。
 5. 修改失败处置链路（`GXCanalFailureHandler` 及两个实现）时，必须保证：重投有上限、不可重试失败必须落到死信或可检索记录、

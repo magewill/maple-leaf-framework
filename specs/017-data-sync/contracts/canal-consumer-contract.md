@@ -32,7 +32,7 @@
 - 前缀：`canal`（RocketMQ/AMQP 连接参数分别沿用 `rocketmq.*` / `spring.rabbitmq.*`）。
 - 既有键 `[不变]`：`canal.concurrency-count`、`canal.canal-queue-name`、`canal.exchange-name`、`canal.routing-key`（默认值见 `data-model.md` §4.1）。
 - 新增键：见 `data-model.md` §4.2（全部登记 `additional-spring-configuration-metadata.json`）。
-- 来源切换：`canal.config-source=local|nacos`；缺省时保持既有探测行为，启动 INFO 打印实际来源。
+- 来源切换：按类路径判定，不提供 `canal.config-source` 开关。存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（导入 Nacos `canal.yml`），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）。
 - 禁止事项：不得删除既有键、不得改变其含义、不得引入"必须配置否则启动失败"的必填键（`mq-type=rocketmq` 的 topic/group 除外，属该模式下的必需项）。
 
 ---

@@ -11,7 +11,7 @@
 1. **消费结局显式化**：每条消息落入 成功 / 跳过 / 可重试失败 / 不可重试失败 四类之一，据此决定 ack、有界重投、死信落库，杜绝 6 类失败被静默 ack；
 2. **热路径去容器查找**：启动期把 `GXProcessCanalDataService` 集合构建为不可变路由表，配合有界缓存（含负结果）与单次 JSON 解析，消除 `getBean` + 异常驱动的控制流；
 3. **消息中间件可切换**：以 `canal.mq.type=rabbitmq|rocketmq`（默认 `rabbitmq`）在编译期/装配期互斥选择消费侧；RocketMQ 一律经 `leaf-base-rocketmq`（optional 依赖）接入，解析、路由、结局分类与计数逻辑两套 MQ 共享，业务零改动；
-4. **配置与可观测性收敛**：`canal.*` 以 Spring Boot 标准 `@ConfigurationProperties` 为唯一绑定入口，配置源改为显式 `canal.config-source` 开关（默认等价旧行为）并打印实际来源；新增计数以 `LongAdder` + 可选 `MeterRegistry` 暴露；消费链路补齐 TraceId/MDC。
+4. **配置与可观测性收敛**：`canal.*` 以 Spring Boot 标准 `@ConfigurationProperties` 为唯一绑定入口，配置源按类路径是否存在 Nacos 配置注解在 `GXLocalCanalProperties` / `GXNacosCanalProperties` 之间互斥选择（不提供 `canal.config-source` 开关）；新增计数以 `LongAdder` + 可选 `MeterRegistry` 暴露；消费链路补齐 TraceId/MDC。
 
 ## Technical Context
 
@@ -50,7 +50,7 @@
 | §I 模块自治与按需装配 | PASS | 不新建模块（第二个消费方出现前，通用 MQ 抽象属投机抽象）；RocketMQ 依赖 `optional` + `@ConditionalOnClass`/`@ConditionalOnProperty`；RabbitMQ/RocketMQ 两套装配互斥 |
 | §II 稳定契约优先（NON-NEGOTIABLE） | PASS（需回归锁定） | 保留 `canal.*` 键名与默认值、`GXCanalMessageParseService#parseMessage(String)`、`GXProcessCanalDataService` 三方法、Bean 命名约定、`defaultProcessCanalDataService` 兜底；新增键全部为增量；`GXCanalDataDto` 字段不改语义 |
 | §III 统一响应与统一异常 | PASS | 非 Web 模块，不涉及 `GXResultUtils`；消费结局以枚举替代 `"success"/"error"/"warning"` 魔法值；失败以 `GXBusinessException` 家族 + 可检索日志表达 |
-| §IV 显式配置与双配置源 | PASS（附四条护栏） | `canal.*` 统一 `@ConfigurationProperties`；配置源改 `canal.config-source=local|nacos`，`matchIfMissing` 默认等价旧行为；启动 INFO 打印实际来源与关键默认值；四种组合有测试；新增键登记 `additional-spring-configuration-metadata.json` |
+| §IV 显式配置与双配置源 | PASS（附三条护栏） | `canal.*` 统一 `@ConfigurationProperties`；配置源按类路径判定（`@ConditionalOnClass` / `@ConditionalOnMissingClass` 互斥），不提供 `canal.config-source`；启动 INFO 打印实际来源与关键默认值；两种类路径组合有测试；新增键登记 `additional-spring-configuration-metadata.json` |
 | §V 空值安全与上下文纪律 | PASS | 新增/修改 API 标注 `@NullMarked`/`@Nullable`；消费线程 `setTraceId` + `removeTraceId` 于 `finally`；容器/线程池等资源有明确释放路径（RocketMQ 消费容器由 starter 托管，模块不另建线程池） |
 | §VI 测试与静态检查门槛 | PASS | JUnit 5；每条高风险发现配"旧实现失败 / 新实现通过"回归用例；外部中间件用例可跳过；ErrorProne + NullAway 不绕过 |
 | §VII 命名与包结构一致性 | PASS | 新增类型 `GX` 前缀 + 后缀表（`GXCanalOutcomeEnums`、`GXCanalConsumeStatistics`、`GXCanalRabbitMQConfig`、`GXCanalRocketMQListener`）；每包 `package-info.java`；日志 ASCII |
@@ -109,9 +109,9 @@ leaf-base-data-sync/
     │   │   │   ├── GXCanalConsumeStatistics.java         # [新] LongAdder + 可选 MeterRegistry
     │   │   │   └── package-info.java
     │   │   ├── properties/
-    │   │   │   ├── GXCanalProperties.java                # [改] 新增 mqType/consumerEnabled/configSource/重投/死信键
-    │   │   │   ├── local/GXLocalCanalProperties.java     # [改] 显式配置源开关 + 标准 @ConfigurationProperties 绑定
-    │   │   │   ├── nacos/GXNacosCanalProperties.java     # [改] 同上（Nacos 注释路径降级为可选）
+    │   │   │   ├── GXCanalProperties.java                # [改] 新增 mqType/consumerEnabled/重投/死信键
+    │   │   │   ├── local/GXLocalCanalProperties.java     # [改] @Component + 类路径条件，导入 profile 目录 canal.yml
+    │   │   │   ├── nacos/GXNacosCanalProperties.java     # [改] @Component + 类路径条件，从 Nacos canal.yml 导入
     │   │   │   └── package-info.java
     │   │   ├── service/
     │   │   │   ├── GXCanalMessageParseService.java       # [改] 新增结构化解析方法，保留 parseMessage

@@ -106,7 +106,6 @@
 | --- | --- | --- | --- | --- |
 | `canal.mq-type` | `GXCanalMqTypeEnums` | `RABBITMQ` | 启动 | 非法值启动失败并列出 `rabbitmq`/`rocketmq` |
 | `canal.consumer-enabled` | `boolean` | `true` | 启动 | `false` → 不声明任何 MQ 基础设施、不建连（FR-035） |
-| `canal.config-source` | `String` | 空（等价旧行为） | 启动 | 仅接受 `local`/`nacos`；空时按类路径探测，日志打印实际来源 |
 | `canal.retry.max-attempts` | `int` | `3` | 启动 | `0..10`；`0` 表示不重投直接死信 |
 | `canal.dead-letter.exchange` | `String` | `canal.dlx` | 启动 | 非空 |
 | `canal.dead-letter.queue` | `String` | `canal.dlq` | 启动 | 非空 |
