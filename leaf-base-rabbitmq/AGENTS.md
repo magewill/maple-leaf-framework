@@ -30,7 +30,7 @@
 1. 基于 Spring Boot 4.2 AMQP 1.0 自动装配补齐 Maple Leaf 约定：连接细节、vhost、消息转换器、
    发送器、拓扑管理客户端、监听容器工厂。
 2. 统一承载 RabbitMQ 配置绑定（`spring.rabbitmq` 前缀，`spring.amqp.*` 优先），支持本地
-   `rabbit.yml` 与 Nacos `rabbit.yml` 两种来源，由 `maple.framework.rabbitmq.config-source` 互斥选择。
+   `rabbit.yml` 与 Nacos `rabbit.yml` 两种来源，由 classpath 是否存在 Nacos 注解类互斥选择。
 3. 提供 `GXSendRabbitMQService`：普通消息发送（异步结算 / 同步等待）、动态声明队列/交换机/绑定、
    一站式消息通道创建（同步/异步）。
 4. 提供发送回调扩展点：`GXConfirmCallback`、`GXReturnsCallback`、`GXRecoveryCallback`。
@@ -43,7 +43,7 @@
 
 1. `config`：`GXRabbitMQConfig`——连接细节、vhost 定制、转换器、发布器、拓扑客户端、容器工厂。
 2. `service` / `service/impl`：发送、声明、通道创建、结算分发、异步执行器。
-3. `properties`：配置基类、`local`/`nacos` 变体、启动期 Nacos 拉取的 `EnvironmentPostProcessor`。
+3. `properties`：配置基类与 `local`/`nacos` 变体（classpath 是否存在 Nacos 注解类决定装配）。
 4. `exception`：`GXRabbitMQOperationException`，携带操作类型、资源名与已完成步骤。
 5. `callback`：确认、退回、重试恢复扩展点；`GXReturnedMessage` 为退回描述。
 6. `listener` / `listener/impl`：监听契约、默认实现（`@AmqpListener` + 显式 ack）、计数器与
@@ -52,8 +52,8 @@
 8. `support`：`GXAmqpAddress`（v2 地址编码）、`GXAmqpMessagePublisher`（发送 + 结算）、
    `GXAmqpManagementClient`（Management HTTP API）、`GXSendOutcome`、`GXAmqpManagementException`、
    `GXRabbitMQJsonSupport`。
-9. `src/main/resources/META-INF`：`additional-spring-configuration-metadata.json`、`spring.factories`。
-10. `src/test`：158 个用例（148 单元/上下文 + 10 集成）；集成用例需要 `RABBITMQ_HOST`，缺失时 `Skipped`。
+9. `src/main/resources/META-INF`：`additional-spring-configuration-metadata.json`。
+10. `src/test`：151 个用例（141 单元/上下文 + 10 集成）；集成用例需要 `RABBITMQ_HOST`，缺失时 `Skipped`。
 
 ## 3. 强制开发规则
 
@@ -98,7 +98,6 @@
 | `spring.rabbitmq.addresses` | 无 | 历史写法 `host1:5672,host2:5672`，取第一个作为连接端点（优先于 host/port） |
 | `spring.rabbitmq.virtual-host` | `/` | vhost，经 `ConnectionOptionsCustomizer` 注入 open 帧 |
 | `spring.amqp.listener.*` | Boot 默认 | 并发、credits、receive-timeout、graceful-shutdown |
-| `maple.framework.rabbitmq.config-source` | `nacos` | `local` / `nacos` 互斥 |
 | `maple.framework.rabbitmq.confirm-timeout` | `5000` | 异步发送等待结算的毫秒数（由 `@Value` 读取，**不**在 `spring.rabbitmq` 绑定类里） |
 | `maple.framework.rabbitmq.management.enabled` | `true` | 关闭后拓扑方法抛异常，发送与消费不受影响 |
 | `maple.framework.rabbitmq.management.url` | `http://<host>:15672` | Management API 基地址 |
@@ -133,7 +132,7 @@
 
 1. 模块级命令：`mvn -o -B -pl leaf-base-rabbitmq test`（包含 `*IT`，无 Broker 环境时集成用例显示为 `Skipped`）。
 2. 真实 Broker：设置 `RABBITMQ_HOST`/`RABBITMQ_PORT`/`RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD`/`RABBITMQ_VHOST`/`RABBITMQ_MANAGEMENT_PORT` 后执行同一条命令；凭据不得入库。
-3. 当前基线：158 个用例（148 执行 + 10 集成），真实 RabbitMQ 4.4.1 全绿（2026-11-27）。
+3. 当前基线：151 个用例（141 执行 + 10 集成），真实 RabbitMQ 4.4.1 全绿（2026-11-27；2026-12-02 移除启动期后处理器后为 151）。
 4. 新增/修改能力必须覆盖：成功、失败、异常、空值/边界、并发、Spring 上下文装配。
 5. 关键并发基线：16 线程 × 100 条发送不串扰；32 线程同队列声明只声明 1 次；10 队列并发不相互阻塞。
 6. 性能口径（本机 → 局域网 Broker）：顺序发送 p95 ≈ 1.4 ms；8 线程并发 ≈ 3100 msg/s；
@@ -145,7 +144,7 @@
 
 1. 是否影响 `GXSendRabbitMQService` 的方法契约、失败语义或返回语义。
 2. 是否影响 `GXRabbitMQConfig` 中连接细节、vhost、转换器、发布器、容器工厂的装配结果。
-3. 是否影响 `config-source` 的选择逻辑与启动日志。
+3. 是否影响 `local`/`nacos` 变体的类路径判定与启动日志。
 4. 是否影响默认监听器的启停条件、地址、ack 语义。
 5. 是否影响 `GXConfirmCallback`、`GXReturnsCallback`、`GXRecoveryCallback` 的接入方式。
 6. 是否影响追踪头、消息 ID、编码、内容类型或 wire format。

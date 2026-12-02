@@ -55,19 +55,16 @@ ABSENT --computeIfAbsent--> IN_FLIGHT --declare ok--> COMPLETED(Queue) --remove-
 
 | 字段 | 取值 | 说明 |
 | --- | --- | --- |
-| `requested` | `local` / `nacos` | `maple.framework.rabbitmq.config-source`，默认 `nacos` |
-| `activeBean` | `GXLocalRabbitMQProperties` / `GXNacosRabbitMQProperties` | 由 `@ConditionalOnProperty` 决定，二者互斥 |
-| `nacosLoaded` | `boolean` | 启动期是否成功拉取 `rabbit.yml` |
-| `nacosKeys` | `int` | 拉取到的键数量（仅日志，不打印值） |
-| `localResources` | `List<String>` | 本地 `@PropertySource` 实际命中的路径 |
-| `precedence` | `enum` | `APPLICATION > NACOS > LOCAL_FILE`（`CommandLine > application.yml > nacos-rabbit.yml > local yml`） |
+| `nacosClassPresent` | `boolean` | classpath 是否存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` |
+| `activeBean` | `GXLocalRabbitMQProperties` / `GXNacosRabbitMQProperties` | 由类路径条件（`@ConditionalOnMissingClass` / `@ConditionalOnClass`）决定，二者互斥 |
+| `localResource` | `String` | 本地 `@PropertySource` 命中的路径（`classpath:/<profile>/rabbit.yml`） |
+| `precedence` | `enum` | `APPLICATION > LOCAL_CLASSPATH`（`CommandLine > application.yml > local yml`） |
 
 **状态迁移**：
 
 ```text
-STARTUP -> resolve config-source -> [local] load classpath/file yml -> log source=local
-                                 -> [nacos] server-addr blank? -> log source=nacos, loaded=false, reason=no-server-addr
-                                            server-addr present -> pull(2s) -> ok? log loaded=true : warn + log loaded=false
+STARTUP -> detect nacos class -> [absent] load classpath:/<profile>/rabbit.yml -> log source=local
+                              -> [present] bind from Environment (app-managed Nacos import) -> log source=nacos
 ```
 
 ## 5. 监听结果（ListenerOutcome）

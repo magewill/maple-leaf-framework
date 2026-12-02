@@ -1,0 +1,4 @@
+spring:
+  rabbitmq:
+    host: local-file-host
+    port: 5674

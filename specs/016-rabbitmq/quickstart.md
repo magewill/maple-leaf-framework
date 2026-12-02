@@ -71,15 +71,14 @@ mvn -o -B -pl leaf-base-rabbitmq test "-Dtest=GXSendRabbitMQServiceImplConcurren
 ## 5. 配置来源验证
 
 ```powershell
-mvn -o -B -pl leaf-base-rabbitmq test "-Dtest=GXRabbitMQConfigSourceTest,GXRabbitMQEnvironmentPostProcessorTest,GXRabbitMQConfigSpringBootTest"
+mvn -o -B -pl leaf-base-rabbitmq test "-Dtest=GXRabbitMQConfigSourceTest,GXRabbitMQConfigSpringBootTest"
 ```
 
 **期望**：
 
-- 未配置 → `GXNacosRabbitMQProperties` 存在、`GXLocalRabbitMQProperties` 不存在
-- `config-source=local` → 反之，且 `classpath:`/`file:` 两种资源均可命中
-- `config-source=nacos` + 无 server-addr → 启动成功、日志 `loaded=false`、无网络调用
-- 伪 `ConfigService` 返回 YAML → 键可读，且 `application.yml` 同名键优先
+- 常规 classpath（含 Nacos 注解类）→ `GXNacosRabbitMQProperties` 存在、`GXLocalRabbitMQProperties` 不存在
+- `FilteredClassLoader` 过滤 Nacos 注解类 → 反之，且 `classpath:/dev/rabbit.yml` 的键进入 Environment
+- 两个变体均声明 `@ConfigurationProperties(prefix = "spring.rabbitmq")`，键值从 Environment 绑定
 
 ## 6. 真实 Broker 验证（可选）
 

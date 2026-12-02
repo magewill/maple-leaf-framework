@@ -1,12 +1,6 @@
 {
   "properties": [
     {
-      "name": "maple.framework.rabbitmq.config-source",
-      "type": "java.lang.String",
-      "defaultValue": "nacos",
-      "description": "RabbitMQ config source. local: load rabbit.yml from classpath or ./config/<profile>/; nacos: pull rabbit.yml from Nacos at startup when server-addr is configured."
-    },
-    {
       "name": "maple.framework.rabbitmq.confirm-timeout",
       "type": "java.lang.Long",
       "defaultValue": 5000,

@@ -20,22 +20,28 @@
 | 测试依赖现状 | 模块 `pom.xml` 无 test 依赖 | 阅读 `pom.xml` |
 | 测试基线 | `mvn -o -B -pl leaf-base-rabbitmq test` → `BUILD SUCCESS`，0 用例 | 实际执行 |
 
-## D-01 配置源：显式开关替代类路径条件
+## D-01 配置源：classpath 存在性判定
 
-**决策**：新增 `maple.framework.rabbitmq.config-source`（`local` | `nacos`，`matchIfMissing` 落在 `nacos`），两个 Properties 变体用 `@ConditionalOnProperty` 互斥装配；`GXLocalRabbitMQProperties` 不再使用 `@ConditionalOnMissingClass`。
+**决策**：两个 Properties 变体用类路径条件互斥装配：`GXNacosRabbitMQProperties` 用
+`@ConditionalOnClass(name = "com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties")`，
+`GXLocalRabbitMQProperties` 用 `@ConditionalOnMissingClass("…NacosConfigurationProperties")`；不新增配置键。
+判定依据是"应用 classpath 是否带 Nacos 客户端"，由依赖本身表达。
 
-**理由**：`nacos-client` 是 compile 依赖，且其 jar 内确实包含判定用的注解类，`@ConditionalOnMissingClass` 恒为 false；这与 `leaf-base-rocketmq` 的 F-01 同源问题（见 `../006-rocketmq` E-01/E-02）。
+**理由**：配置来源是部署形态，不是业务配置；应用是否携带 Nacos 注解类已足以区分，额外开关只会扩大配置面。
+原 D-01 的 `config-source` 显式开关决策已于 CR-20261202-059 撤销。
 
 **备选方案**：
-1. 保留类路径条件、删除本地变体 —— 破坏公开类，且无法解释"本地配置"承诺；
-2. 以 `com.alibaba.nacos.api.config.ConfigService` 作为判定类 —— 同样恒在，无意义；
+1. 保留显式开关 —— 已实现并撤销，属多余抽象；
+2. 以 `com.alibaba.nacos.api.config.ConfigService` 作为判定类 —— 与注解类等价，无额外收益；
 3. 引入 `nacos-spring-boot-starter` 让注解生效 —— 与 Boot 4.1 / Spring Cloud Alibaba 2025.1 存在冲突风险，且新增运行时依赖。
 
-**影响面**：默认 `nacos` 与当前"实际生效变体"一致，`@Resource GXRabbitMQProperties` 注入不受影响；显式 `local` 是本版本新增能力。
+**影响面**：`@Resource GXRabbitMQProperties` 注入不受影响；本模块经 `leaf-base-nacos` 传递引入 nacos-client，
+常规应用恒为 Nacos 变体，本地变体仅在裁剪 Nacos 依赖的应用中生效。
 
-**验证**：`ApplicationContextRunner` 三态（未配置 / local / nacos）断言 Bean 存在性与启动日志。
+**验证**：`ApplicationContextRunner` + `FilteredClassLoader` 断言两态 Bean 存在性，并验证本地变体从
+`classpath:/<profile>/rabbit.yml` 读到的键进入 Environment。
 
-**风险**：下游若通过具体类型 `GXNacosRabbitMQProperties` 注入，切换到 `local` 后失配 —— 手册声明应面向基类编程。
+**风险**：下游若通过具体类型 `GXNacosRabbitMQProperties` 注入，在无 Nacos 类环境下失配 —— 手册声明应面向基类编程。
 
 ---
 
@@ -214,22 +220,26 @@
 
 ---
 
-## D-13 Nacos 启动期拉取
+## D-13 不在模块内做启动期拉取
 
-**决策**：新增 `GXRabbitMQEnvironmentPostProcessor`（`spring.factories` 注册）。仅当 `maple.framework.rabbitmq.config-source=nacos`（默认）且 `spring.cloud.nacos.config.server-addr`/`nacos.config.server-addr` 非空时执行：用 `NacosFactory.createConfigService(props)` 拉取 `dataId=rabbit.yml`、`groupId=${spring.cloud.nacos.config.group:${nacos.config.group:DEFAULT_GROUP}}`、超时 2s；成功则 `environment.getPropertySources().addLast(new MapPropertySource("nacos-rabbit.yml", flatten(yaml)))`；失败/为空只 `warn`，不阻断启动。日志：`RabbitMQ config source: nacos, dataId=rabbit.yml, loaded=true|false, keys=N`。
+**决策**：模块不注册 `EnvironmentPostProcessor`，也不自带 Nacos 客户端拉取逻辑。`GXNacosRabbitMQProperties`
+只声明 `@NacosConfigurationProperties(dataId = "rabbit.yml")` 并参与 `Environment` 绑定；`rabbit.yml`
+的导入由应用自身的配置中心接入负责。
 
-**理由**：`@NacosConfigurationProperties` 无处理器（E-02）；`EnvironmentPostProcessor` 是 Spring Boot 官方早期扩展点，能在 `@ConfigurationProperties` 绑定前注入；低优先级保证 `application.yml`/命令行仍可覆盖，不改变现有部署语义。
+**理由**：拉取逻辑与"是否引入 Nacos 客户端"重复，且绕过了标准配置导入链路；模块应只承担绑定与来源标注，
+启动期副作用越少越好。原 D-13 的 `GXRabbitMQEnvironmentPostProcessor` 实现已于 CR-20261202-060 删除。
 
 **备选方案**：
-1. 要求下游写 `spring.config.import=optional:nacos:rabbit.yml` —— 需要下游改动，且模块声明"支持 Nacos"落空；
-2. 在 `@Bean` 初始化时拉取 —— 绑定已发生，无效；
+1. 保留自研 `EnvironmentPostProcessor` 拉取 —— 已实现并删除，属重复链路；
+2. 要求下游写 `spring.config.import=optional:nacos:rabbit.yml` —— 交给应用侧配置，模块不强制；
 3. 引入 `nacos-spring-boot-starter` —— 版本冲突风险 + 新依赖。
 
-**影响面**：新增一个 `META-INF/spring.factories` 文件；无 Nacos 地址时零网络、零副作用。
+**影响面**：删除 `GXRabbitMQEnvironmentPostProcessor` 与其 `spring.factories` 注册；无网络调用、无启动期副作用。
 
-**验证**：单测用可替换的 `ConfigService` 工厂（包私有 setter 或 `protected` 方法）断言"有地址才拉取""失败不抛出""YAML 打平后键可读"；上下文用例断言低优先级（`application.yml` 覆盖生效）。
+**验证**：`GXRabbitMQConfigSourceTest` 覆盖类路径两态的 Bean 装配与本地 `rabbit.yml` 绑定。
 
-**风险**：YAML 解析需 `snakeyaml`（`spring-boot-starter-amqp` 已排除 `snakeyaml`，但 `spring-boot` 自带 `snakeyaml` 由 Boot 引入；需在实现时确认，若缺失则改用 `YamlPropertySourceLoader`，它是 Spring Boot 自带 API，不新增依赖）。
+**风险**：应用若未接入 Nacos 配置导入，`@NacosConfigurationProperties` 无处理器时只从 `Environment` 绑定，
+`rabbit.yml` 中的键不会自动生效 —— 需在应用侧保证配置已导入。
 
 ---
 

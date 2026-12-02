@@ -65,12 +65,12 @@
   `host`、`port`、`username`、`password`、`virtualHost`、`defaultQueueName`、`confirmTimeout`、
   `management.*`。不再继承 `RabbitProperties`，经典连接工厂字段（`connectionLimit`、
   `channelCacheSize`、`cacheMode`、`channelCheckoutTimeout`）已移除。
-* **`GXLocalRabbitMQProperties`**：`maple.framework.rabbitmq.config-source=local` 时装配，从
-  `classpath:/<profile>/rabbit.yml` 与 `file:./config/<profile>/rabbit.yml` 加载（两处都存在时后者覆盖）。
-* **`GXNacosRabbitMQProperties`**：未配置或 `config-source=nacos` 时装配（`@Primary`）。真正的拉取由
-  `GXRabbitMQEnvironmentPostProcessor` 完成：仅在配置了 `spring.cloud.nacos.config.server-addr`
-  （或 `nacos.config.server-addr`）时，用 Nacos 客户端拉取 `dataId=rabbit.yml`，超时 2 秒，失败只告警；
-  属性以**最低优先级**加入，`application.yml` 仍可覆盖；启动期一次性加载，不支持动态刷新。
+* **`GXLocalRabbitMQProperties`**：classpath 不存在 Nacos 注解类
+  （`com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties`）时装配，从
+  `classpath:/<profile>/rabbit.yml` 加载。
+* **`GXNacosRabbitMQProperties`**：classpath 存在 Nacos 注解类时装配，由
+  `@NacosConfigurationProperties(dataId = "rabbit.yml")` 声明配置来源；模块自身不做启动期拉取，
+  键值最终仍从 `Environment` 绑定。
 
 常用配置键：
 
@@ -80,7 +80,6 @@
 | `spring.rabbitmq.host/port/username/password` | `localhost` / `5672` | 历史前缀，作为回退来源 |
 | `spring.rabbitmq.addresses` | 无 | 历史 `host1:5672,host2:5672`，取第一个作为端点（优先于 host/port） |
 | `spring.rabbitmq.virtual-host` | `/` | vhost，注入 open 帧 |
-| `maple.framework.rabbitmq.config-source` | `nacos` | `local` / `nacos` |
 | `maple.framework.rabbitmq.confirm-timeout` | `5000` | 异步发送等待结算的毫秒数 |
 | `maple.framework.rabbitmq.management.enabled` | `true` | 关闭后拓扑方法抛异常 |
 | `maple.framework.rabbitmq.management.url` | `http://<host>:15672` | Management API 基地址；凭据回退 `management.*` → `spring.amqp.*` → `spring.rabbitmq.*` |
@@ -183,7 +182,6 @@ public void onMessage(Message message, AmqpAcknowledgment acknowledgment) {
 maple:
   framework:
     rabbitmq:
-      config-source: local
       management:
         url: http://${RABBITMQ_HOST:localhost}:15672
     mq:
@@ -199,16 +197,12 @@ spring:
     virtual-host: /
 ```
 
-`config-source=local` 时，`rabbit.yml` 需位于类路径 `<profile>/rabbit.yml` 或工作目录
-`./config/<profile>/rabbit.yml`。
+本地来源的激活条件是 classpath 不存在 Nacos 注解类，此时 `rabbit.yml` 需位于类路径
+`<profile>/rabbit.yml`（`spring.profiles.active` 必填）。
 
 ### 3.2 Nacos 配置
 
 ```yaml
-maple:
-  framework:
-    rabbitmq:
-      config-source: nacos
 spring:
   cloud:
     nacos:
@@ -216,6 +210,8 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:}
         group: DEFAULT_GROUP
 ```
+
+classpath 存在 Nacos 注解类时自动使用 Nacos 来源，无需额外开关；`dataId=rabbit.yml`。
 
 ### 3.3 线程池
 
@@ -283,7 +279,7 @@ sendRabbitMQService.setupMessageChannelAsync("order.queue", true, false, false, 
 ## 5. 与其他模块的关系
 
 * `leaf-base-framework`：`GXBusinessService`、`GXBaseReqDto`、`GXTraceIdContextUtils`、`GXSpringContextUtils`。
-* `leaf-base-nacos`：提供 `nacos-client`，供启动期拉取 `rabbit.yml`。
+* `leaf-base-nacos`：提供 `nacos-client`，`GXNacosRabbitMQProperties` 依赖其注解类做装配判定。
 * `leaf-base-data-sync`：Canal 消费链路使用本模块的发送服务与 `@AmqpListener` 契约。
 * `leaf-base-retry`：**不再依赖**。
 
@@ -309,7 +305,7 @@ sendRabbitMQService.setupMessageChannelAsync("order.queue", true, false, false, 
 
 ## 7. 运维与排障
 
-* 配置来源：启动日志 `RabbitMQ config source: ...`（不含口令）。
+* 配置来源：启动日志 `RabbitMQ数据源配置使用LOCAL配置` / `RabbitMQ数据源配置使用NACOS配置`（不含口令）。
 * 监听失败：检索 `RABBITMQ_LISTENER_REJECTED`（业务拒绝或 `reason=unconvertible` 毒消息）/ `RABBITMQ_LISTENER_REQUEUE`。
 * 声明失败：异常 `detail` 中的 `operation`、`completedSteps`、`failedStep`；管理 API 失败会带上
   HTTP 状态与 RabbitMQ `reason`（例如 `transient_nonexcl_queues` 未开启）。
@@ -350,7 +346,7 @@ mvn -o -B -pl leaf-base-rabbitmq test
 不可路由结算、并发发送、Spring 上下文端到端消费与显式 ack、顺序/并发吞吐采样。
 凭据只从环境变量读取，不入库。
 
-基线：158 个用例（148 执行 + 10 集成），真实 RabbitMQ 4.4.1 全绿（2026-11-27）。
+基线：151 个用例（141 执行 + 10 集成），真实 RabbitMQ 4.4.1 全绿（2026-11-27）。
 
 ---
 本文档与实现保持一致；行为变更必须同步更新本文件、`AGENTS.md` 与 `../specs/016-rabbitmq`。

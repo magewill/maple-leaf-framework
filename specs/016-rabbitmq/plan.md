@@ -10,7 +10,7 @@
 
 技术路线围绕四处结构性改造：
 
-1. **配置装配真实化**：用显式开关 `maple.framework.rabbitmq.config-source`（默认 `nacos`，保持现状）替换恒假的 `@ConditionalOnMissingClass`；Nacos 侧不再依赖不存在的注解处理器，改由 `EnvironmentPostProcessor` 在启动早期用 `NacosFactory.createConfigService` 拉取 `rabbit.yml` 并注入低优先级 `PropertySource`（未配置 server-addr 时零网络开销）；本地侧同时支持 `classpath:` 与外置 `file:./config/<profile>/rabbit.yml`；启动输出一条可检索的实际来源日志。
+1. **配置装配真实化**：保留 `@ConditionalOnMissingClass` / `@ConditionalOnClass` 类路径判定，由 classpath 是否存在 Nacos 注解类（`NacosConfigurationProperties`）决定装配哪个变体，不新增开关键；Nacos 侧由 `@NacosConfigurationProperties(dataId="rabbit.yml")` 声明来源，模块不做启动期拉取；本地侧加载 `classpath:/<profile>/rabbit.yml`；变体构造器输出可检索的来源日志。
 2. **资源声明 truthful 化**：删除"永久为真"的 `queueCache` 与全局 `ReentrantLock`，改为按队列名单飞（`ConcurrentHashMap<String, CompletableFuture<Queue>>`）+ 每次真实声明；`queueExists` 一律查询 Broker；`deleteQueue` 先删 Broker 再清状态；`createTemporaryQueue` 改为非排他 + 自动删除并登记"排他队列不支持"。
 3. **发送/消费语义统一**：发送前用 `MessagePropertiesBuilder.fromClonedProperties` 做属性快照；traceId 复用 MDC、仅在缺失时生成；参数校验抛 `GXBusinessException`；资源/通道操作失败抛 `GXRabbitMQOperationException`（`null`/`false` 只保留给"不存在"这类正常结果）；消费端不可解析消息 `AmqpRejectAndDontRequeueException`，其余异常原样抛出交给容器重试。
 4. **生命周期与开销治理**：调度器改为 `ThreadPoolTaskScheduler` + `setVirtualThreads(true)`（JDK 21）+ 合理 poolSize + 显式关闭，去掉"每次触发新建执行器并阻塞 `.get()`"；异步执行器修正拒绝策略、补 `@PreDestroy`、声明 JDK 队列语义；日志全量 ASCII 化、成功路径 info 降为 debug、删除死代码与未使用依赖。
@@ -53,7 +53,7 @@
 
 **Constraints**: 只改 `leaf-base-rabbitmq`；不改 `GXSendRabbitMQService` 方法签名与配置键命名；不新增运行时依赖（测试依赖除外）；不引入 Testcontainers；ErrorProne/NullAway 零告警；真实用例默认跳过；凭据只从环境变量读取
 
-**Scale/Scope**: 12 个生产类型（改动约 10 个）+ 新增 3 个类型（`GXRabbitMQOperationException`、`GXRabbitMQEnvironmentPostProcessor`、`GXRabbitMQListenerStatistics`）+ 10 个测试类；目标用例数 ≥60
+**Scale/Scope**: 12 个生产类型（改动约 10 个）+ 新增 2 个类型（`GXRabbitMQOperationException`、`GXRabbitMQListenerStatistics`）+ 9 个测试类；目标用例数 ≥60
 
 ## Constitution Check
 
@@ -64,14 +64,14 @@
 | I 模块自治与按需装配 | PASS | 改动全部落在 `leaf-base-rabbitmq`；不新增模块、不反向依赖；Nacos 能力用 `ObjectProvider`/类存在性判断降级，缺失时仅告警不阻断启动 |
 | II 稳定契约优先 **NON-NEGOTIABLE** | PASS（含 2 项显式登记的语义修正） | 方法签名、配置键、异常类型、`X-Trace-Id`/`X-Timestamp`/`X-Source-Service`/`messageId` 头名不变；语义修正仅两处：① 创建/通道类方法失败由 `null`/`false` 改为抛 `GXRabbitMQOperationException`（"不存在"类结果仍用 `false`）；② `createTemporaryQueue` 由排他改为非排他自动删除。两者均在 `contracts/`、`AGENTS.md`、手册写清迁移路径，属宪法允许的"同步补充兼容说明 + 迁移路径 + 回归测试" |
 | III 统一响应与统一异常 | PASS | `GXRabbitMQOperationException extends GXBusinessException`，携带操作类型、资源名与 `Dict` 明细；参数校验复用 `GXBusinessException`；不再以 `null` 表达失败 |
-| IV 显式配置与双配置源 | PASS（按宪法"显式开关"四护栏落地） | `maple.framework.rabbitmq.config-source` 默认值保持既有生效行为（nacos）；启动 INFO 打印实际来源与关键默认值（不打印密钥）；补互斥装配与默认值测试；新键登记 `additional-spring-configuration-metadata.json` |
+| IV 显式配置与双配置源 | PASS（配置来源由类路径判定，无独立开关） | `GXLocalRabbitMQProperties` / `GXNacosRabbitMQProperties` 以 Nacos 注解类的存在性互斥装配；启动 INFO/DEBUG 打印实际来源与关键默认值（不打印密钥）；补互斥装配与默认值测试；不新增配置键 |
 | V 空值安全与上下文纪律 | PASS | 修改的 API 补 `@Nullable`/非空契约；`MessageProperties` 快照避免跨线程共享可变对象；异步任务用 `TaskDecorator` 传递 MDC；调度器/执行器均有 `@PreDestroy` |
 | VI 测试与静态检查门槛 | PASS | 每个缺陷带"旧代码失败、新代码通过"回归用例；真实 Broker 用例缺环境自动跳过；`mvn -o -B -pl leaf-base-rabbitmq test` + ErrorProne/NullAway 零错误为完成门槛 |
 | VII 命名与包结构一致性 | PASS | 新类型沿用 `GX` 前缀；异常入 `exception` 包，环境后处理器入 `properties` 包，计数器入 `listener/impl`；日志全 ASCII；移除 `@SuppressWarnings("all")` |
 
 **Gate 结论**：无违反项，无需 Complexity Tracking 豁免。
 
-**Phase 1 复查结果（2026-10-25）**：核对 `research.md` / `data-model.md` / `contracts/*` / `quickstart.md` 后确认——新增类型 3 个均为 `GX` 前缀且落在既有分层；新增配置键 2 个（`maple.framework.rabbitmq.config-source`、`maple.framework.rabbitmq.scheduler.expose`），均有默认值且不改变既有部署行为；未新增运行时依赖（仅 test 作用域）；未改公开方法签名；未触及其他模块。**7 条门禁保持 PASS。**
+**Phase 1 复查结果（2026-10-25）**：核对 `research.md` / `data-model.md` / `contracts/*` / `quickstart.md` 后确认——新增类型 3 个均为 `GX` 前缀且落在既有分层；不新增配置键（配置来源由类路径判定；`scheduler.expose` 已于 CR-20261127-055 移除）；未新增运行时依赖（仅 test 作用域）；未改公开方法签名；未触及其他模块。**7 条门禁保持 PASS。**
 
 ## Project Structure
 
@@ -87,7 +87,7 @@ specs/016-rabbitmq-module-audit/
 ├── contracts/
 │   ├── send-contract.md              # 13 个公开方法的返回/异常/空值契约
 │   ├── queue-declaration-contract.md # 单飞声明、缓存移除、锁与失败补偿
-│   ├── config-source-contract.md     # config-source 开关、Nacos 拉取、日志与优先级
+│   ├── config-source-contract.md     # 类路径判定、Nacos 拉取、日志与优先级
 │   ├── listener-contract.md          # 消费失败分层处置、计数、启停
 │   └── lifecycle-contract.md         # 调度器/执行器所有权、关闭、Bean 暴露开关
 └── checklists/
@@ -107,17 +107,14 @@ leaf-base-rabbitmq/
 │   ├── listener/impl/GXDefaultRabbitMQQueueListenerImpl.java  # 拒绝策略、计数、删死代码
 │   ├── listener/impl/GXRabbitMQListenerStatistics.java        # 新增：可选 Micrometer 计数
 │   ├── properties/GXRabbitMQProperties.java      # 空值/默认值、Javadoc、metadata 对齐
-│   ├── properties/local/GXLocalRabbitMQProperties.java    # 显式开关 + 双路径 PropertySource
-│   ├── properties/nacos/GXNacosRabbitMQProperties.java    # 去掉无效注解，改为绑定 + 来源校验
-│   ├── properties/GXRabbitMQEnvironmentPostProcessor.java # 新增：早期拉取 rabbit.yml
+│   ├── properties/local/GXLocalRabbitMQProperties.java    # 类路径条件 + classpath PropertySource
+│   ├── properties/nacos/GXNacosRabbitMQProperties.java    # 类路径条件 + @NacosConfigurationProperties
 │   └── service/{,impl/}GXSendRabbitMQService*.java        # 单飞声明、快照、统一失败、锁移除
 ├── src/main/resources/META-INF/
-│   ├── additional-spring-configuration-metadata.json      # 新增
-│   └── spring.factories                                   # 新增：注册 EnvironmentPostProcessor
+│   └── additional-spring-configuration-metadata.json      # 新增
 └── src/test/java/cn/maple/rabbitmq/
     ├── config/GXRabbitMQConfigSpringBootTest.java
     ├── properties/GXRabbitMQConfigSourceTest.java
-    ├── properties/GXRabbitMQEnvironmentPostProcessorTest.java
     ├── listener/GXDefaultRabbitMQQueueListenerTest.java
     ├── dto/GXRabbitMQMessageReqDtoTest.java
     ├── service/impl/GXSendRabbitMQServiceImplTest.java
@@ -133,7 +130,7 @@ leaf-base-rabbitmq/
 
 | 编号 | 决策 | 关键理由 |
 | --- | --- | --- |
-| D-01 | 用 `maple.framework.rabbitmq.config-source`（`local`/`nacos`，默认 `nacos`）显式互斥，替换恒假的 `@ConditionalOnMissingClass` | `nacos-client 3.1.1` 确实含注解类（`jar tf` 已验证），类路径条件在 compile 依赖下永远无法表达"无 Nacos" |
+| D-01 | 配置来源由 classpath 是否存在 Nacos 注解类决定：`@ConditionalOnMissingClass` 装配本地变体，`@ConditionalOnClass` 装配 Nacos 变体；不新增开关键 | 类路径条件本身即可表达互斥；显式 `config-source` 开关属多余抽象，已于 CR-20261202-059 移除 |
 | D-02 | 删除 `queueCache` + 全局锁，改按队列名单飞 `ConcurrentHashMap<String, CompletableFuture<Queue>>` | 永久缓存无法感知 Broker 删除；单飞既保证同队列只声明 1 次，又让不同队列并行，且不需要永久状态 |
 | D-03 | `queueExists` 一律 `rabbitAdmin.getQueueProperties` 查询；`deleteQueue` 先删 Broker 再清理状态 | 缓存短路是"谎报存在"的直接根因；顺序错误会造成状态反转 |
 | D-04 | `createTemporaryQueue` 改为非排他 + `autoDelete`，排他队列登记为不支持 | 排他队列绑定 Admin 连接，连接回收即删除且其他连接不可消费，原语义不可实现 |
@@ -154,7 +151,7 @@ leaf-base-rabbitmq/
 - [data-model.md](./data-model.md)：声明请求与指纹、单飞条目、消息快照、配置源、监听结果、生命周期与统计模型。
 - [contracts/send-contract.md](./contracts/send-contract.md)：13 个公开方法的返回值、异常、空值与追踪/序列化契约。
 - [contracts/queue-declaration-contract.md](./contracts/queue-declaration-contract.md)：单飞声明、缓存移除、锁与失败补偿、临时队列语义。
-- [contracts/config-source-contract.md](./contracts/config-source-contract.md)：开关矩阵、Nacos 拉取与优先级、日志、metadata、校验。
+- [contracts/config-source-contract.md](./contracts/config-source-contract.md)：来源矩阵（类路径判定）、Nacos 拉取与优先级、日志、metadata、校验。
 - [contracts/listener-contract.md](./contracts/listener-contract.md)：失败分层、ack 语义、计数、启停条件。
 - [contracts/lifecycle-contract.md](./contracts/lifecycle-contract.md)：调度器/执行器所有权、关闭顺序、Bean 暴露开关。
 - [quickstart.md](./quickstart.md)：从基线复现到全量测试、并发、集成、性能与日志扫描的执行手册。
@@ -168,14 +165,14 @@ leaf-base-rabbitmq/
 | `createTemporaryQueue` | 声明排他队列（其他连接不可用） | 声明非排他 + `autoDelete=true` 队列 | 需要严格排他的场景请自行持有连接并用 `QueueBuilder` 声明；模块登记"排他队列不支持" | 行为修正 |
 | `GXRabbitMQMessageReqDto.tag` | 写入 `consumerTag`（消费侧属性） | 不再写 `consumerTag`；字段保留但标记"发送侧忽略" | 需要设置关联标识请用 `correlationData` 或 header | 字段保留 |
 | `leaf-base-retry` 依赖 | 声明但零引用 | 移除 | 下游若依赖该传递依赖，请自行显式引入 | 传递依赖收窄 |
-| 新增 `maple.framework.rabbitmq.config-source` | 无 | `local`/`nacos`，默认 `nacos`（保持当前实际生效变体） | 无需改动；需要本地 yml 时显式设为 `local` | 向后兼容 |
+| 无新增配置键 | — | 配置来源由 classpath 是否含 Nacos 注解类判定 | 无需改动 | 向后兼容 |
 | 新增 `maple.framework.rabbitmq.scheduler.expose` | 无（恒暴露 `TaskScheduler`） | 默认 `true` 保持暴露；`false` 时内部持有 | 想保住 Boot 默认调度器的下游设为 `false` | 向后兼容 |
 
 ## 实施顺序（供 /speckit.tasks 使用）
 
 1. **测试骨架**：模块 `pom.xml` 增加 `spring-boot-starter-test`、`spring-rabbit-test`、`junit-jupiter`（test 作用域）；建立 10 个测试类骨架并记录基线（当前 0 用例）。
 2. **失败用例先行（F-01～F-05）**：队列声明/缓存、临时队列、traceId、属性改写、消费吞异常五组回归，先跑出失败输出并归档。
-3. **配置装配（F-01、FR-019）**：`config-source` 开关 + 环境后处理器 + 本地双路径 + 启动日志 + metadata；用 `ApplicationContextRunner` 覆盖三态。
+3. **配置装配（F-01、FR-019）**：类路径判定 + 环境后处理器 + 本地 `classpath:` 资源 + 启动日志 + metadata；用 `ApplicationContextRunner` + `FilteredClassLoader` 覆盖两态。
 4. **资源声明（F-02/F-03/F-08/F-09）**：移除永久缓存与全局锁，引入单飞；`queueExists`/`deleteQueue` 顺序修正；通道创建失败补偿与错误定位。
 5. **发送链路（F-05/F-06/F-07/F-12/F-17/F-18）**：属性快照、traceId 复用、失败统一、序列化单栈、日志 ASCII 与级别、成功日志后移。
 6. **消费链路（F-04、FR-008）**：拒绝策略 + 计数 + 死代码清理 + `@ConditionalOnProperty` 启停。
@@ -188,7 +185,7 @@ leaf-base-rabbitmq/
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
 | 失败语义由 `false` 改抛异常，下游未更新 | 运行时行为变化 | 兼容表 + 手册 + 提交说明；`setupMessageChannel` 内部仍返回 `boolean`（对外契约不变），仅底层资源方法抛异常 |
-| Nacos 启动期拉取增加启动耗时 | 启动变慢 | 仅在配置了 server-addr 时执行；超时 2s；失败只 warn；可用 `config-source=local` 完全关闭 |
+| Nacos 侧不做启动期拉取 | `rabbit.yml` 需由应用自身配置导入或由注解处理器生效 | 文档写清：模块只负责绑定，不承担 Nacos 拉取；来源由 classpath 判定并在构造器日志标注 |
 | 序列化换栈导致日期格式差异 | 消费端解析失败 | 按 Hutool 现有格式配置 `JsonMapper`，并用"同一载荷双栈输出对比"回归锁定 |
 | 调度器行为变化影响 `@Scheduled` | 全局调度变化 | 默认保持 Bean 暴露；poolSize 提升且虚拟线程化；提供 `scheduler.expose=false` |
 | 无真实 Broker 环境 | 端到端证据缺失 | 集成用例环境变量门控 + 报告中登记未验证项与手工命令 |
