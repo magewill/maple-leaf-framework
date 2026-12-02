@@ -10,7 +10,7 @@
 
 技术路线：不动公开方法签名与配置键（宪法 II）。核心改造集中在四处——
 
-1. **配置装配**：用嵌套条件替代 `@ConditionalOnMissingClass` 单条件，让 `rocketmq.config-source` 三态（`local` / `nacos` / 未配置）真正决定装配结果，并补一条可检索启动日志。
+1. **配置装配**：保持 `@ConditionalOnMissingClass` / `@ConditionalOnClass` 的类路径判定（2026-12-02 回退显式开关方案，见 `CR-20261202-061`），不引入 `rocketmq.config-source` 键，并保证文档与实际判定一致。
 2. **异步发送可观测**：新增可选 `GXRocketMQAsyncSendFailureHandler` 扩展点，`ObjectProvider` 注入，无实现时退化为 error 日志，`sendAsync` 契约不变。
 3. **CDC 分层失败处置**：解析失败走"warn + 计数 + 可选死信"，监听器异常走"逐监听器隔离 + 汇总抛出"，新增 `GXCdcDispatchException` 保留现场。
 4. **开销治理**：成功路径日志降级、CDC 事件 diff 只算一次、事件对象只读化，均以结构指标（往返/日志/分配次数）验收，不设绝对吞吐门禁。
@@ -44,7 +44,7 @@
 | 原则 | 判定 | 说明 |
 | --- | --- | --- |
 | I 模块自治与按需装配 | PASS | 改动全部落在 `leaf-base-rocketmq`；不新增模块、不改依赖方向；条件装配用 Spring 原生条件，不硬编码下游依赖 |
-| II 稳定契约优先 **NON-NEGOTIABLE** | PASS | `rocketmq.config-source` 保留原名与默认语义（把"文档承诺"变成"实现生效"，属对齐而非变更）；`sendAsync` / `sendNormalMessage` / `syncSend` 签名与异常语义不变；新扩展点为可选、无实现时行为等价于现状 |
+| II 稳定契约优先 **NON-NEGOTIABLE** | PASS | `rocketmq.config-source` 不进入契约（2026-12-02 回退，见 `CR-20261202-061`），配置来源维持既有类路径判定，未新增/删除任何已发布配置键；`sendAsync` / `sendNormalMessage` / `syncSend` 签名与异常语义不变；新扩展点为可选、无实现时行为等价于现状 |
 | III 统一响应与统一异常 | PASS | 新增 `GXCdcDispatchException extends GXBusinessException`，携带 code 与 `Dict` 扩展信息，复用统一处理链路；不新增裸 Map/String 返回 |
 | IV 显式配置与双配置源 | PASS（含 1 项计划内收敛） | 配置走 `@ConfigurationProperties` + 条件装配，装配过程输出可检索日志；`cdc.active.status` 未命名空间化的问题按"新增 `maple.framework.cdc.active-status` 为优先键、旧键保留为回退并 warn"处理，不破坏既有部署；新增键补 `additional-spring-configuration-metadata.json` |
 | V 空值安全与上下文纪律 | PASS | 新增类型所在包补 `package-info.java` 与 `@Nullable` 标注；异步回调与 CDC 分发的 MDC/TraceId 传递复用既有 `GXMdcWrapper*`，不新建线程、不自造上下文 |
@@ -81,13 +81,13 @@ leaf-base-rocketmq/
 │   ├── exception/                           # 新增 GXCdcDispatchException
 │   ├── handler/                             # 新增 GXRocketMQAsyncSendFailureHandler + 上下文对象
 │   ├── listener/                            # GXCdcEventListener（不变）
-│   ├── properties/{local,nacos}/            # 三态条件装配 + 启动日志 + metadata
+│   ├── properties/{local,nacos}/            # 类路径条件装配 + 启动日志 + metadata
 │   └── service/{,impl/}                     # 发送服务：日志降级、校验补齐、失败回调
 ├── src/main/resources/META-INF/
 │   ├── additional-spring-configuration-metadata.json   # 新增（当前模块缺失）
 │   └── spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports  # 评估项，见 research D-07
 └── src/test/java/cn/maple/rocketmq/
-    ├── properties/                          # 三态装配回归（修复当前失败用例）
+    ├── properties/                          # 类路径装配回归（有/无 Nacos 注解类两态）
     ├── service/impl/                        # 发送语义与并发回归
     ├── dispatcher/                          # CDC 分层处置与隔离回归
     └── integration/GXRocketMQRealBrokerIT.java  # env 门控真实 Broker 用例
@@ -99,7 +99,7 @@ leaf-base-rocketmq/
 
 | 编号 | 决策 | 关键理由 |
 | --- | --- | --- |
-| D-01 | 用 `AnyNestedCondition` 实现 `config-source` 三态，替代 `@ConditionalOnMissingClass` 单条件 | 单条件在"类路径含 nacos-client"时恒假，正是 F-01 根因 |
+| D-01 | 配置来源保持 `@ConditionalOnMissingClass` / `@ConditionalOnClass` 类路径判定，不引入 `rocketmq.config-source` | 三态方案实现后已回退（`CR-20261202-061`）；现行判定与模块既定形态一致，文档以它为准 |
 | D-02 | 本地 `@PropertySource` 占位符补默认值 `${spring.profiles.active:default}` | 现有写法在未设置 profile 时占位符不可解析 |
 | D-03 | `nacos` 分支改由下游 `spring.config.import=nacos:<dataId>` 承担，模块只负责开关与校验 | 依赖树无 `nacos-spring-boot` 处理器，注解无执行者；引入该 starter 与 Boot 4.1 冲突风险高 |
 | D-04 | 异步失败用可选 SPI + `ObjectProvider`，无实现退化为 error 日志 | 保持 `sendAsync` 契约不变，接入方零改动 |
@@ -113,7 +113,7 @@ leaf-base-rocketmq/
 - [research.md](./research.md)：8 条决策（决策 / 理由 / 备选方案 / 影响面 / 验证方式）。
 - [data-model.md](./data-model.md)：审查产物模型 + 修复引入的 3 个新类型字段与不变量。
 - [contracts/send-contract.md](./contracts/send-contract.md)：5 类发送的返回值、失败表达、投递语义与校验规则。
-- [contracts/config-source-contract.md](./contracts/config-source-contract.md)：`rocketmq.config-source` 三态矩阵、日志与 fail-fast 规则。
+- [contracts/config-source-contract.md](./contracts/config-source-contract.md)：类路径判定两态矩阵、日志与已知后果（无来源开关、无启动期校验）。
 - [contracts/cdc-dispatch-contract.md](./contracts/cdc-dispatch-contract.md)：CDC 分层失败处置、监听器隔离、计数与死信契约。
 - [contracts/async-failure-contract.md](./contracts/async-failure-contract.md)：异步失败扩展点签名、调用时机、异常隔离与兼容性。
 - [quickstart.md](./quickstart.md)：单元 / 装配 / 真实 Broker / 性能复现四类验证命令与期望结果。
@@ -121,7 +121,7 @@ leaf-base-rocketmq/
 ## 实施顺序（供 /speckit.tasks 使用）
 
 1. **基线固化**（无生产改动）：跑通 27 个既有用例并记录 1 个失败；补齐审查报告骨架与证据索引。
-2. **装配层（F-01 / FR-017）**：三态条件 + 占位符默认值 + 启动日志 + metadata；修复 `loadsLocalConfigSource` 失败用例，新增 `config-source=nacos` 与"未配置"两态用例。
+2. **装配层（F-01 / FR-017）**：保留类路径条件装配 + 启动日志；补有/无 Nacos 注解类两态的上下文启动回归（显式开关方案已回退，见 `CR-20261202-061`）。
 3. **发送层（F-02 / F-04–F-07 / FR-020）**：失败扩展点、异常语义说明、校验补齐、日志降级；回归覆盖 `null` body、topic 含 `:`、非 `SEND_OK`。
 4. **CDC 层（F-03 / F-08–F-10 / FR-018）**：分层失败处置、监听器隔离、事件只读化、计数指标；回归覆盖毒消息、未知 op、监听器抛错后其余监听器仍执行。
 5. **开销与观测（F-11 / F-12 / F-15 / FR-007）**：MDC 传递、diff 单次计算、关键路径日志复核。

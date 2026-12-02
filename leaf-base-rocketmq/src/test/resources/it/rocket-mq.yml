@@ -1,0 +1,6 @@
+rocketmq:
+  name-server: "${ROCKETMQ_NAME_SERVER:127.0.0.1:9876}"
+  it-marker: local-source
+  producer:
+    group: leaf-rocketmq-it-local-group
+    send-message-timeout: 3000

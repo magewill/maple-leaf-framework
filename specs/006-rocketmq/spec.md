@@ -209,7 +209,7 @@
 - **FR-014**: 审查 MUST 明确区分"缺陷"与"既定契约"（如 `sendAsync` 仅表示提交、`sendNormalMessage` 无返回值），对既定契约 MUST 要求文档同步而非计为缺陷。
 - **FR-015**: 真实测试产生的消息 MUST 使用独立 topic/group 前缀并可在报告中清理或说明遗留，MUST NOT 复用生产 topic。
 - **FR-016**: 审查结论 MUST 包含风险排序依据（影响面 × 触发概率 × 可观测性），使计划阶段可直接确定修复批次。
-- **FR-017**: 配置来源契约 MUST 按"保留 `rocketmq.config-source` 并使其生效"收敛：`local` / `nacos` 显式二选一，未配置时 MUST 保持现有类路径自动判定行为并输出一条可检索启动日志；修复设计 MUST NOT 重命名该键或改变其默认语义（对应 F-01）。
+- **FR-017**: 配置来源契约 MUST 由类路径判定：类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配 `GXNacosRocketMQConfigProperties`，否则装配 `GXLocalRocketMQConfigProperties`，同一上下文 MUST 最多一个变体生效（对应 F-01，2026-12-02 决策变更见 `CR-20261202-061`）。MUST NOT 引入 `rocketmq.config-source` 之类的来源开关；文档 MUST NOT 承诺该键存在，也 MUST NOT 宣称"取值非法即启动失败"。由于本模块硬依赖 `leaf-base-nacos`，Nacos 变体在常规类路径下恒生效、本地 yml 不装配，该后果 MUST 在手册与契约中显式披露。
 - **FR-018**: CDC 失败处置 MUST 分层：消息解析失败、payload 为空、op 未知 MUST 记录 warn 级可检索日志并计数（可选转发死信 topic）后正常返回，MUST NOT 抛给消费方；监听器异常 MUST 逐监听器隔离捕获并保证其余监听器仍执行，全部执行完成后 MUST 汇总抛出以保持至少一次语义（对应 F-03、F-08）。
 - **FR-019**: 真实 Broker 验证 MUST 以 `integration` 标签 + 环境变量门控的测试形式入库，默认构建（无 Broker 环境）MUST 自动跳过且不报错；MUST NOT 引入 Testcontainers 等新的容器依赖（对应 FR-004、FR-012）。
 - **FR-020**: 异步发送最终失败 MUST 提供可选回调扩展点：无业务实现时 MUST 退化为 error 日志，有实现时 MUST 回传失败消息标识与失败原因；`sendAsync` 的方法签名、返回值与异常语义 MUST 保持不变（对应 F-02）。

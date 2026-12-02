@@ -4,53 +4,37 @@
 
 本文件只回答"怎么改"的关键岔路，不重复 spec 的发现描述（F-xx / E-xx 见 [spec.md](./spec.md)）。
 
-## D-01 配置来源三态装配
+## D-01 配置来源判定（2026-12-02 修订）
 
-**Decision**: 用 `AnyNestedCondition`（`local` / `nacos` / 未配置三支）替代 `GXLocalRocketMQConfigProperties` 现有的 `@ConditionalOnMissingClass` 单条件：
+**Decision**: 保持 `@ConditionalOnMissingClass("com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties")`（本地变体）与 `@ConditionalOnClass(...)`（Nacos 变体）的类路径判定，两者互斥；**不引入** `rocketmq.config-source` 开关，也不保留三态条件类。
 
-- `local` 支：`@ConditionalOnProperty(name = "rocketmq.config-source", havingValue = "local")`；
-- `nacos` 支：`@ConditionalOnProperty(name = "rocketmq.config-source", havingValue = "nacos")`；
-- 未配置支：`rocketmq.config-source` 缺失 **且** `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 不在类路径（即保持今天"无 Nacos 才用本地"的判定），并打 warn 说明"未显式指定，按类路径自动判定"。
+**Rationale**: 三态方案（`AnyNestedCondition` + 显式键 + `GXRocketMQConfigSourceValidator`）实现后于提交 `68b0e08f`（还原 properties 配置）回退，相关条件类、校验器与常量类成为无引用死代码并被删除（`CR-20261202-061`）。现行判定即模块既有形态，文档与契约以它为准。
 
-**Rationale**: 现状根因是判定维度错了——用"类路径是否含 Nacos 注解类"决定本地源，而本模块硬依赖 `leaf-base-nacos`，`nacos-client 3.1.1` 确实携带该注解类，条件恒假。把显式键作为第一维度、类路径仅作为缺省回退，既让 `rocketmq.config-source` 生效（FR-017），又不改变未配置部署的既有行为（宪法 II）。
+**Known consequence**: 本模块硬依赖 `leaf-base-nacos`，类路径恒含该注解类，因此 Nacos 变体恒生效、本地 `config/<profile>/rocket-mq.yml` 不装配（F-01 形态）。该后果在手册与 `contracts/config-source-contract.md` 中显式披露，不再以"文档承诺"方式掩盖。
 
-**Alternatives considered**:
+**Superseded**: 原决策（三态：`local` / `nacos` / 未配置）、备选方案与"三态各一例"的验证口径均已失效。
 
-- 仅把 `@ConditionalOnMissingClass` 换成 `@ConditionalOnProperty`：会让"未配置"的下游从"有配置类"变成"没有配置类"，属于隐性行为变更。
-- 用 `@ConditionalOnExpression` 拼 SpEL：可读性差、NullAway 与 IDE 提示都不友好。
-- 两个类都保留为 `@Component` 由 `@Primary` 选一个：会同时加载两套配置源，违背互斥装配语义。
+**Verification**: `GXRocketMQConfigPropertiesTest` 覆盖有/无注解类两态装配，并断言写入 `rocketmq.config-source` 不改变装配结果。
 
-**Impact**: `properties/local`、`properties/nacos` 两个类 + 新增条件类；测试需覆盖三态。
-**Verification**: `GXRocketMQConfigPropertiesTest` 三态各一例；当前失败的 `loadsLocalConfigSource` 转为通过。
+## D-02 本地 yml 的占位符（2026-12-02 修订）
 
-## D-02 本地 yml 的占位符与默认 profile
+**Decision**: 保持 `@PropertySource(value = "classpath:/${spring.profiles.active}/rocket-mq.yml", factory = GXYamlPropertySourceFactory.class, ignoreResourceNotFound = true)` 原样，不补 `:default` 默认值。
 
-**Decision**: 保持 `@PropertySource` + `GXYamlPropertySourceFactory`，但把路径改为 `classpath:/${spring.profiles.active:default}/rocket-mq.yml`，并保留 `ignoreResourceNotFound = true`。
+**Rationale**: `${spring.profiles.active:default}` 方案随提交 `68b0e08f` 一并回退（`CR-20261202-061`）。现行写法在未设置 `spring.profiles.active` 时占位符不可解析；由于本地变体在默认依赖下不装配（见 D-01），该限制当前不影响常规部署，但 MUST 在手册中如实说明。
 
-**Rationale**: 现写法 `/${spring.profiles.active}/` 在未设置 active profile 时占位符不可解析（`@PropertySource` 走 `resolveRequiredPlaceholders`），一旦本地源被激活就会启动失败。补默认值后与手册第 37 行描述一致，且 `ignoreResourceNotFound` 保证默认 profile 缺文件时不炸。
+**Superseded**: 原"补默认值"决策与"未设 profile 不抛占位符异常"的验证口径失效。
 
-**Alternatives considered**:
+**Verification**: 手册 §2.1 的描述与 `@PropertySource` 注解逐字一致；本地变体仅在 `FilteredClassLoader` 隐藏 Nacos 注解类且设置 `spring.profiles.active=default` 的测试上下文中装配成功。
 
-- 改用 `spring.config.import=optional:classpath:...`：需要下游配置配合，模块无法自注入；若要自动化必须引入 `EnvironmentPostProcessor`，复杂度不成比例。
-- 直接用 `application-<profile>.yml`：会让 RocketMQ 配置散落到主配置，与"独立 `rocket-mq.yml`"的既有契约冲突。
+## D-03 Nacos 分支的落地方式（2026-12-02 修订）
 
-**Impact**: 一行注解改动 + 文档同步。
-**Verification**: 不设 `spring.profiles.active` 时启动上下文不抛占位符异常；设置 `dev` 时能读到 `config/dev/rocket-mq.yml` 的 marker。
+**Decision**: Nacos 变体保留 `@NacosConfigurationProperties(dataId = "rocket-mq.yml", properties = @NacosProperties(...))` 元信息与来源日志，不做启动期校验（不校验 `rocketmq.name-server` / `rocketmq.producer.group`，不 fail-fast）；配置值由 Spring `Environment` 提供，下游可用 `spring.config.import=nacos:rocket-mq.yml` 加载。
 
-## D-03 Nacos 分支的落地方式
+**Rationale**: 依赖树中仍无 `nacos-spring-boot`（`nacos-spring-context`）处理器，注解依旧惰性；但"模块只负责开关与校验"的收敛方案已随 `68b0e08f` 回退（`CR-20261202-061`）。模块不再承担校验职责，缺失关键属性由 RocketMQ 客户端在初始化生产者时报告。
 
-**Decision**: `nacos` 分支不再依赖 `@NacosConfigurationProperties` 注解生效，改为"模块只负责开关与校验，配置值由下游 `spring.config.import=nacos:<dataId>` 加载"；当 `config-source=nacos` 且 `rocketmq.name-server` 为空时，启动期输出 error 并 fail-fast。
+**Superseded**: 原"`config-source=nacos` 且 `name-server` 缺失 → fail-fast"与"`producer.group` 缺失 → warn"的决策和验证口径失效。
 
-**Rationale**: 依赖树中不存在 `nacos-spring-boot`（`nacos-spring-context`）处理器，注解是惰性的；而 `spring-cloud-starter-alibaba-nacos-config 2025.1.0.0` 已包含 `NacosConfigDataLocationResolver`，是当前版本官方支持的加载方式。引入 `nacos-spring-boot-starter` 与 Boot 4.1 的兼容性未经验证，且会重复引入一套配置体系。
-
-**Alternatives considered**:
-
-- 引入 `nacos-spring-boot-starter`：版本与 Boot 4.1 不匹配风险高、体积增加、与 spring-cloud-alibaba 的 ConfigData 机制重叠。
-- 删除 nacos 分支：违背 `AGENTS.md` 与手册承诺的双配置源能力。
-- 保留注解并"声明无效"：等于保留死代码。
-
-**Impact**: `GXNacosRocketMQConfigProperties` 退化为"开关 + 校验 + 日志"角色；需在手册中写清 Nacos 侧的前置配置。
-**Verification**: `config-source=nacos` 且 `name-server` 缺失 → 启动失败且错误信息可读；`name-server` 存在 → 正常启动并输出 nacos 来源日志。
+**Verification**: 手册 §2.2 与 `contracts/config-source-contract.md` 描述与注解、构造器日志一致；装配行为由 `GXRocketMQConfigPropertiesTest` 覆盖。
 
 ## D-04 异步发送失败扩展点
 

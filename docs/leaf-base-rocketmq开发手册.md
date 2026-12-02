@@ -30,13 +30,13 @@ Leaf-Base-RocketMQ 是 Maple-Leaf-Framework 框架中用于简化 Apache RocketM
 
 ## 2. 配置说明
 
-本模块支持通过本地配置文件 (`config/<profile>/rocket-mq.yml`) 和 Nacos 配置中心两种方式进行配置。**实际使用哪个来源由 `rocketmq.config-source` 显式决定**（`local` 或 `nacos`）；当该键未配置时，按类路径自动判定：存在 Nacos 客户端注解类则使用 `nacos`，否则使用 `local`。无论哪种情况，启动日志都会输出一行 `RocketMQ config source: ...`，便于确认实际生效的来源。
+本模块支持通过本地配置文件 (`config/<profile>/rocket-mq.yml`) 和 Nacos 配置中心两种方式提供 `rocketmq.*` 配置。**实际装配哪个来源由类路径决定**：类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配 `GXNacosRocketMQConfigProperties`，否则装配 `GXLocalRocketMQConfigProperties`，两者互斥；本模块**不提供** `rocketmq.config-source` 之类的来源开关，写入该键不会产生任何效果，也不会触发启动失败。由于本模块硬依赖 `leaf-base-nacos`，常规部署的类路径总是包含上述注解类，因此实际生效的是 Nacos 变体，本地 `config/<profile>/rocket-mq.yml` 只在不含该注解类的定制类路径下才会被加载。两个变体都会在构造时输出一条来源日志，便于确认实际装配结果。
 
 ### 2.1 本地配置 (`cn.maple.rocketmq.properties.local.GXLocalRocketMQConfigProperties`)
 
-在项目的 `src/main/resources` 目录下，可以创建环境相关的 RocketMQ 配置文件，例如 `dev/rocket-mq.yml`。这些配置项由 `cn.maple.rocketmq.properties.local.GXLocalRocketMQConfigProperties` 类加载。该类通过 `@PropertySource(value = "classpath:/${spring.profiles.active:default}/rocket-mq.yml", factory = GXYamlPropertySourceFactory.class, ignoreResourceNotFound = true)` 注解加载 YAML 文件，`spring.profiles.active` 未设置时默认取 `default`，因此不会因为占位符无法解析而启动失败；`ignoreResourceNotFound = true` 表示特定环境的文件不存在时不报错。配置文件中的 `rocketmq.*` 项由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定，本模块的类只负责"来源选择 + 启动日志"。
+在项目的 `src/main/resources` 目录下，可以创建环境相关的 RocketMQ 配置文件，例如 `dev/rocket-mq.yml`。这些配置项由 `cn.maple.rocketmq.properties.local.GXLocalRocketMQConfigProperties` 类加载。该类通过 `@PropertySource(value = "classpath:/${spring.profiles.active}/rocket-mq.yml", factory = GXYamlPropertySourceFactory.class, ignoreResourceNotFound = true)` 注解加载 YAML 文件：路径中的 `spring.profiles.active` 没有默认值，未设置该属性时占位符无法解析；`ignoreResourceNotFound = true` 只覆盖"路径可解析但文件不存在"的场景。配置文件中的 `rocketmq.*` 项由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定，本模块的类只负责"加载本地 YAML + 输出启动日志"。
 
-激活条件（三态）：`rocketmq.config-source=local` 时强制使用本地源；未配置且类路径不存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时自动使用本地源；其余情况不装配本地源。
+激活条件：类路径**不存在** `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配本地源（`@ConditionalOnMissingClass`）。由于本模块依赖 `leaf-base-nacos`，该注解类通常存在，本地源在默认依赖下不会装配。
 
 ```yaml
 rocketmq: # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQConfigProperties 的 @ConfigurationProperties(prefix = "rocketmq")，前缀应为 rocketmq
@@ -115,12 +115,12 @@ rocketmq: # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQC
 
 ### 2.2 Nacos 配置 (`cn.maple.rocketmq.properties.nacos.GXNacosRocketMQConfigProperties`)
 
-如果您的项目集成了 Nacos 作为配置中心，通过 `rocketmq.config-source=nacos` 显式指定后，`cn.maple.rocketmq.properties.nacos.GXNacosRocketMQConfigProperties` 会被装配。该类**不再依赖** `@NacosConfigurationProperties` 注解读取配置（本模块依赖树中没有该注解的处理器，实测从未生效），只承担两件事：输出来源日志、做启动期校验。
+如果您的项目集成了 Nacos 作为配置中心，`cn.maple.rocketmq.properties.nacos.GXNacosRocketMQConfigProperties` 会在类路径存在 Nacos 客户端注解类时被装配（本模块硬依赖 `leaf-base-nacos`，常规部署即为此情形）。该类只承担两件事：声明 `@NacosConfigurationProperties(dataId = "rocket-mq.yml")` 元信息、输出来源日志。本模块依赖树中没有该注解的处理器，注解不会自行拉取配置；实际配置值仍由 Spring `Environment` 提供。
 
 **启用条件**:
-- `rocketmq.config-source=nacos`（显式），或未配置该键但类路径存在 Nacos 客户端注解类（自动判定）；
-- 下游通过 `spring.config.import=nacos:rocket-mq.yml` 加载配置，由 Spring Cloud Alibaba 的 `NacosConfigDataLocationResolver` 完成实际读取；
-- `rocketmq.name-server` 必须有值：显式指定 `nacos` 来源时缺失会直接启动失败（fail-fast），自动判定场景下只输出 warn，不阻断启动。
+- 类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties`（`@ConditionalOnClass`），与其他配置键无关；
+- 配置值来源由下游决定，例如通过 `spring.config.import=nacos:rocket-mq.yml` 由 Spring Cloud Alibaba 的 `NacosConfigDataLocationResolver` 读取，或由本地 `application.yml` 直接提供；
+- 本模块不做启动期校验：`rocketmq.name-server` 缺失不会在这里 fail-fast，最终由 RocketMQ 客户端在初始化生产者时报告。
 
 **Data ID**: `rocket-mq.yml`，`group` 取 `spring.cloud.nacos.config.group`（缺省 `DEFAULT_GROUP`）。
 
@@ -140,7 +140,7 @@ rocketmq:
     # ... 其他所有在 RocketMQ Spring Boot Starter 中支持的属性均可在 Nacos 中配置 ...
 ```
 
-**注意：** `GXNacosRocketMQConfigProperties` 类中并没有显式定义上述所有配置项的字段，它依赖于 Spring Boot 的 `@ConfigurationProperties` 和 Nacos 的 `@NacosConfigurationProperties` 自动绑定机制。实际可配置的属性以 RocketMQ Spring Boot Starter 官方文档为准。 # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQConfigProperties 的 @ConfigurationProperties(prefix = "rocketmq")，前缀应为 rocketmq
+**注意：** `GXNacosRocketMQConfigProperties` 类中并没有显式定义上述所有配置项的字段，`rocketmq.*` 由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定；`@NacosConfigurationProperties` 在本模块依赖树中没有处理器，不承担配置加载。实际可配置的属性以 RocketMQ Spring Boot Starter 官方文档为准。 # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQConfigProperties 的 @ConfigurationProperties(prefix = "rocketmq")，前缀应为 rocketmq
   # 是否启用 RocketMQ 功能，默认为 true。如果设置为 false，则不会初始化生产者。
   enabled: true
   # RocketMQ NameServer 地址，**必填**。多个地址用分号 (;) 分隔。
@@ -195,10 +195,9 @@ rocketmq:
 - 两个配置源互斥装配：同一应用内最多只有一个 `GX*RocketMQConfigProperties` 生效。
 
 **来源选择**:
-1. `rocketmq.config-source=local` → 仅本地源（`config/<profile>/rocket-mq.yml`）
-2. `rocketmq.config-source=nacos` → 仅 Nacos 校验器（实际配置由 `spring.config.import=nacos:...` 加载）
-3. 未配置 → 按类路径自动判定，日志标注 `auto-detected`
-4. 其他取值 → 启动失败，错误信息包含 `Unsupported rocketmq.config-source=...`
+1. 类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` → 仅装配 `GXNacosRocketMQConfigProperties`，日志 `RocketMQ数据源的配置使用的是NACOS配置`；配置值由 Spring `Environment` 提供（如 `spring.config.import=nacos:rocket-mq.yml`）。
+2. 类路径不存在该注解类 → 仅装配 `GXLocalRocketMQConfigProperties`，加载 `classpath:/${spring.profiles.active}/rocket-mq.yml`，日志 `RocketMQ config source: local.`。
+3. 不存在 `rocketmq.config-source` 开关：写入该键不会改变装配结果，也不会导致启动失败。
 
 本地 `application.yml`/`application.properties` 中的 `rocketmq.*` 始终被 Spring `Environment` 直接读取，与上述来源并存。
 

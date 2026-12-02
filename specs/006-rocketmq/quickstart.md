@@ -13,25 +13,23 @@
 mvn -pl leaf-base-rocketmq -am test
 ```
 
-**期望（审查阶段基线）**：27 个用例执行，1 个失败——`GXRocketMQConfigPropertiesTest$LocalConfigSourceTest.loadsLocalConfigSource`（`Expected size: 1 but was: 0`）。该失败即 F-01 的证据，必须在报告中记录而**不是**删用例。
+**期望（审查阶段基线，历史记录）**：27 个用例执行，1 个失败——`GXRocketMQConfigPropertiesTest$LocalConfigSourceTest.loadsLocalConfigSource`（`Expected size: 1 but was: 0`）。该失败即 F-01 的证据，必须在报告中记录而**不是**删用例。（该测试类已随三态方案回退于 `CR-20261202-061` 重建为类路径两态用例。）
 
-**期望（修复后）**：同一命令 0 失败，且用例数不少于 35（三态装配、发送校验、CDC 分层处置、扩展点各至少 1 例）。
+**期望（修复后）**：同一命令 0 失败，且用例数不少于 35（类路径装配、发送校验、CDC 分层处置、扩展点各至少 1 例）。
 
-## 2. 配置来源三态（F-01 / FR-017）
+## 2. 配置来源判定（F-01 / FR-017）
 
 ```powershell
-# 显式本地
 mvn -pl leaf-base-rocketmq test -Dtest=GXRocketMQConfigPropertiesTest
 ```
 
 **期望**：
 
-- `config-source=local` → 本地 Properties Bean 存在，`rocketmq.test-marker=local-source` 可读。
-- `config-source=nacos` → Nacos 校验 Bean 存在、本地 Bean 不存在。
-- 未配置 → 按类路径判定，日志含 `auto-detected`。
-- `config-source=bogus` → 启动失败，消息含 `unsupported`。
+- 类路径含 `NacosConfigurationProperties` → `GXNacosRocketMQConfigProperties` 存在、`GXLocalRocketMQConfigProperties` 不存在。
+- 用 `FilteredClassLoader` 隐藏该注解类 → `GXLocalRocketMQConfigProperties` 存在、`GXNacosRocketMQConfigProperties` 不存在，`rocketmq.test-marker=local-source` 可读。
+- 写入 `rocketmq.config-source=local` → 装配结果不变，启动不失败（该键不是契约）。
 
-**日志抽查**：启动日志中必须出现 `RocketMQ config source: ...`，且本地源分支写明 `profile` 与 `resource`（或 `NOT_FOUND`）。
+**日志抽查**：Nacos 变体输出 `RocketMQ数据源的配置使用的是NACOS配置`，本地变体输出 `RocketMQ config source: local.`。
 
 ## 3. 真实 Broker 验证（FR-004 / FR-019）
 
@@ -94,4 +92,4 @@ mvn -pl leaf-base-rocketmq test -Dtest=GXCdcMessageDispatcherImplTest
 Select-String -Path "leaf-base-rocketmq\AGENTS.md","docs\leaf-base-rocketmq开发手册.md" -Pattern "config-source|rocketMQTemplate.send|批量|延时等级"
 ```
 
-**期望**：`config-source` 的描述与三态矩阵一致；`sendNormalMessage` 不再写成调用 `rocketMQTemplate.send`；"延时等级固定"的表述改为"Broker 定时消息（`timerMaxDelaySec`）"。
+**期望**：`config-source` 只以"不提供该键"的否定表述出现，不承诺其存在或生效；`sendNormalMessage` 不再写成调用 `rocketMQTemplate.send`；"延时等级固定"的表述改为"Broker 定时消息（`timerMaxDelaySec`）"。
