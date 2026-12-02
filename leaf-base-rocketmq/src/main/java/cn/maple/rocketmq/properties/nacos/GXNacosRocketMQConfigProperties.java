@@ -1,43 +1,28 @@
 package cn.maple.rocketmq.properties.nacos;
 
-import cn.hutool.core.text.CharSequenceUtil;
-import cn.maple.core.framework.exception.GXBusinessException;
-import cn.maple.rocketmq.properties.GXNacosRocketMQConfigSourceCondition;
-import cn.maple.rocketmq.properties.GXRocketMQConfigSources;
+import com.alibaba.nacos.api.annotation.NacosProperties;
+import com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Conditional;
-import org.springframework.core.env.Environment;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
-/**
- * Validates and observes the Nacos RocketMQ configuration source.
- *
- * <p>Values are loaded by Spring Cloud Alibaba through
- * {@code spring.config.import=nacos:rocket-mq.yml}; the module no longer relies on the
- * {@code @NacosConfigurationProperties} annotation, which has no processor on the
- * classpath and therefore never took effect.</p>
- */
+@Data
 @Slf4j
 @Component
-@Conditional(GXNacosRocketMQConfigSourceCondition.class)
+@SuppressWarnings("all")
+@ConditionalOnClass(name = {"com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties"})
+@NacosConfigurationProperties(dataId = "rocket-mq.yml",
+        groupId = "${spring.cloud.nacos.config.group:${nacos.config.group:}}",
+        properties = @NacosProperties(
+                serverAddr = "${spring.cloud.nacos.config.server-addr:${nacos.config.server-addr:}}",
+                namespace = "${spring.cloud.nacos.config.namespace:${nacos.config.namespace:}}",
+                username = "${spring.cloud.nacos.username:${nacos.config.username:}}",
+                password = "${spring.cloud.nacos.password:${nacos.config.password:}}"))
+@ConfigurationProperties(prefix = "rocketmq")
 public class GXNacosRocketMQConfigProperties {
-    public GXNacosRocketMQConfigProperties(Environment environment) {
-        String nameServer = environment.getProperty("rocketmq.name-server");
-        if (CharSequenceUtil.isBlank(nameServer)) {
-            if (CharSequenceUtil.isBlank(environment.getProperty("rocketmq.config-source"))) {
-                log.warn("RocketMQ config source auto-detected as nacos but rocketmq.name-server is blank. "
-                        + "Set rocketmq.config-source explicitly to fail fast instead of warning.");
-                return;
-            }
-            throw new GXBusinessException("RocketMQ config source is nacos but rocketmq.name-server is blank. "
-                    + "Load rocket-mq.yml via spring.config.import=nacos:rocket-mq.yml or provide rocketmq.name-server.");
-        }
-        boolean explicitSource = CharSequenceUtil.isNotBlank(environment.getProperty(GXRocketMQConfigSources.SOURCE_KEY));
-        log.info("RocketMQ config source: nacos ({}), name-server={}, dataId=rocket-mq.yml, loader=spring.config.import{}",
-                explicitSource ? "explicit" : "auto-detected", nameServer,
-                explicitSource ? "" : "; set rocketmq.config-source to make it explicit");
-        if (CharSequenceUtil.isBlank(environment.getProperty("rocketmq.producer.group"))) {
-            log.warn("RocketMQ config source is nacos but rocketmq.producer.group is blank. Producer may be skipped.");
-        }
+    public GXNacosRocketMQConfigProperties() {
+        log.info("RocketMQ数据源的配置使用的是NACOS配置");
     }
 }

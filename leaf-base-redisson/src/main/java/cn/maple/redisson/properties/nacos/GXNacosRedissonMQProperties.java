@@ -17,6 +17,7 @@ import java.util.Map;
 @Data
 @Slf4j
 @Component
+@SuppressWarnings("all")
 @EqualsAndHashCode(callSuper = true)
 @ConditionalOnClass(name = {"com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties"})
 @NacosConfigurationProperties(dataId = "redisson-mq.yml",

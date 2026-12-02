@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 @Data
 @Slf4j
+@SuppressWarnings("all")
 @EqualsAndHashCode(callSuper = true)
 @Component
 @ConditionalOnClass(name = {"com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties"})
