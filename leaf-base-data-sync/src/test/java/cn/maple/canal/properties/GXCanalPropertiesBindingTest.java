@@ -42,14 +42,6 @@ class GXCanalPropertiesBindingTest {
     }
 
     @Test
-    void shouldIgnoreConfigSourceKeyBecauseSelectionIsClasspathBased() {
-        contextRunner.withPropertyValues("canal.config-source=local").run(context -> {
-            assertThat(context).hasNotFailed();
-            assertThat(context.getBean(GXCanalProperties.class)).isInstanceOf(GXNacosCanalProperties.class);
-        });
-    }
-
-    @Test
     void shouldUseLocalVariantWhenNacosIsAbsent() {
         contextRunner.withClassLoader(new FilteredClassLoader(NACOS_ANNOTATION)).run(context -> {
             assertThat(context).hasNotFailed();

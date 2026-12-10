@@ -18,7 +18,7 @@
 3. 解析与分发：`GXCanalMessageParseServiceImpl#parse` 单次解析载荷（支持单个 JSON 对象与 JSON 数组），DDL 事件跳过，其余按 `database + table` 定位处理 Bean 并按 `INSERT`/`UPDATE`/`DELETE` 分发。
 4. 结局判定：每条事件落到 `成功 / 跳过 / 可重试失败 / 不可重试失败` 之一，由 `GXCanalFailureHandler` 决定重投或死信；重投必须等到结算结果（未 accepted 时原消息拒绝进死信，禁止发后不管）；处理器异常不得被吞掉——单个对象载荷上抛，数组载荷按元素转为可重试失败（见 §9 红线 1/10）。
 5. 扩展点：`GXProcessCanalDataService` 面向业务，命名约定为 `database_table_Service` 驼峰 Bean 名，未命中回退 `defaultProcessCanalDataService`。
-6. 配置：`canal.*` 统一由标准 `@ConfigurationProperties` 绑定；配置来源按类路径判定——存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（`canal.yml` 从 Nacos 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）；不提供 `canal.config-source` 开关。
+6. 配置：`canal.*` 统一由标准 `@ConfigurationProperties` 绑定；配置来源按类路径判定——存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（`canal.yml` 从 Nacos 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）。
 7. 可观测：`GXCanalConsumeStatistics` 提供线程安全计数，有 `MeterRegistry` 时暴露 `canal.consumer.*` Gauge。
 
 本模块不负责 Canal Server 运维、业务幂等实现、跨系统编排、顺序/事务消息、跨 MQ 双跑，也不复用 `leaf-base-rocketmq` 的 `GXCdc*` 事件模型作为 Canal 分发主路径。
@@ -69,7 +69,7 @@
 2. 修改 `GXCanalRabbitMQListener`、`GXCanalRocketMQListener` 或 `GXCanalConfig` 时，必须评估是否影响队列名、交换机名、路由键、
    并发消费者、死信目的地、注解绑定方式与条件装配；**监听器 Bean 不得加 `@Lazy`**（会导致端点不注册）。
 3. 修改 `GXLocalCanalProperties` / `GXNacosCanalProperties` 时，必须确认两种类路径组合（有/无 Nacos 配置注解）
-   的互斥装配结果与启动日志一致，且不得重新引入 `canal.config-source` 开关。
+   的互斥装配结果与启动日志一致。
 4. 修改 `GXCanalDataDto`、`GXProcessCanalDataService` 或 `GXCanalMessageParseService`
    这类对外契约时，必须优先考虑兼容性：`parseMessage(String)` 签名与 `Dict` 返回语义不得改变，新增能力通过 `parse` 提供。
 5. 修改失败处置链路（`GXCanalFailureHandler` 及两个实现）时，必须保证：重投有上限、不可重试失败必须落到死信或可检索记录、

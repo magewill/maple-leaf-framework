@@ -45,11 +45,11 @@
 配置必须类型安全、可默认、可观测、可开关，并同时支持本地与 Nacos。
 
 - 配置项用 `@ConfigurationProperties(prefix)` 绑定 `GX<能力>Properties` 并给默认值；裸 `@Value` 只用于单点开关。
-- 配置键登记：新增或改名的配置键必须登记 `additional-spring-configuration-metadata.json` 并在模块手册配置键表列出；本条适用于所有模块，不限于 `config.source` 分支。
+- 配置键登记：新增或改名的配置键必须登记 `additional-spring-configuration-metadata.json` 并在模块手册配置键表列出。
 - 需外部化的能力提供两套实现并共享抽象基类，业务代码只面向基类：`properties/local/GXLocal<能力>Properties`（`@PropertySource`）与 `properties/nacos/GXNacos<能力>Properties`（`@NacosConfigurationProperties`）。
 - 两套实现二选一互斥，**不允许"文档说支持两套、实际只有一套"**：
-  - 默认用类路径条件（local `@ConditionalOnMissingClass`、nacos `@ConditionalOnClass`）。
-  - 当模块编译期依赖 `leaf-base-nacos`（Nacos 注解恒在类路径）时，类路径条件不可达，必须改用 `@ConditionalOnProperty(name = "<模块>.config.source", matchIfMissing = true)`，并同时满足四条护栏：① `matchIfMissing` 保持已发布行为；② 启动 INFO 打印生效源与关键默认值（不含密钥）；③ 有互斥装配与默认值测试；④ 新键登记按本节「配置键登记」执行。
+  - 使用类路径条件：local `@ConditionalOnMissingClass`、nacos `@ConditionalOnClass`。
+  - 当模块编译期依赖 `leaf-base-nacos`（Nacos 注解恒在类路径）时，local 变体不可达；**不得新增配置源开关**，必须在模块 `AGENTS.md` 与手册说明常规部署只有 Nacos 变体生效，local 仅在不含 Nacos 注解的定制类路径下可达。
 - 装配禁止静默降级：配置源机制未装配或加载失败时必须显式报错；配置文件缺失但基类提供默认值时可继续启动，但必须 WARN 并打印生效默认值，不得静默。
 - 开关分层：影响多个模块或下游全局行为的开关置于 `maple.framework.enable.<feature>`，新增默认关闭；仅本模块装配内部使用的开关沿用模块既有前缀，不强制迁移。既有开关保持已发布默认值；默认开启须在模块手册登记理由、影响面与关闭方式，模块 `AGENTS.md` 只链接该条目。
 - 敏感值只允许 `${ENV_VAR:default}` 注入。真实服务器信息（Host、IP、端口、Username、Password、Token、连接串等）不得写入任何可提交文件，包括源码、测试、`config/` 模板、文档、脚本与示例配置；外部提供的测试凭据只能通过环境变量或本地未跟踪文件注入，不得提交，测试结束后清除。
@@ -169,8 +169,7 @@
 | D-2 | `leaf-base-manticore` 仅有 `package-info.java`，无 `AGENTS.md` 与手册 | 触碰时按原则 I 交付集补齐；确需删除的，按原则 VIII 走必要性证明 |
 | D-3 | `leaf-framework` 在 24 个 `leaf-base-*` 模块中只聚合 18 个，排除项未登记理由 | 按原则 I 为每个排除项补 POM 注释与 README 说明 |
 | D-4 | 部分包缺少 `package-info.java`，空值策略与 NullAway `AnnotatedPackages=cn.maple` 表述不完全一致 | 触碰时按原则 V 补齐：新增包用 `@NullMarked`，保留 `@NullUnmarked` 的历史包在模块 `AGENTS.md` 登记 |
-| D-5 | `leaf-base-rabbitmq`、`leaf-base-rocketmq`、`leaf-base-debezium`、`leaf-base-datasource-mongodb`、`leaf-base-elasticsearch` 编译期依赖 `leaf-base-nacos`，仍用类路径条件选择配置源，且模块 `AGENTS.md` 声明不提供 `config.source` 开关 | 触碰时按原则 IV 改为 `config.source` 开关并补四条护栏，或按原则 I 将 `leaf-base-nacos` 声明为可选依赖并证明 local 源可达；两种方案都要同步模块 `AGENTS.md` |
-| D-6 | 根 `README.md` 版本表与模块表、`docs/开发手册.md` 索引存在与根 POM/实际目录不一致的内容（含指向不存在文件的链接），且缺 `leaf-base-nacos`、`leaf-base-dubbo-nacos-sentinel` 手册 | 触及这些文档时按原则 IX 同步版本、模块数与索引，删除失效链接并补齐缺失手册 |
+| D-5 | 根 `README.md` 版本表与模块表、`docs/开发手册.md` 索引存在与根 POM/实际目录不一致的内容（含指向不存在文件的链接），且缺 `leaf-base-nacos`、`leaf-base-dubbo-nacos-sentinel` 手册 | 触及这些文档时按原则 IX 同步版本、模块数与索引，删除失效链接并补齐缺失手册 |
 
 ## Governance
 
@@ -187,10 +186,11 @@
 
 | 版本 | 日期 | 类型 | 变更 |
 | --- | --- | --- | --- |
+| 2.0.0 | 2026-12-10 | MAJOR | 原则 IV 删除配置源显式开关方案及 D-5 偏差；双配置源统一按类路径条件互斥，编译期依赖 `leaf-base-nacos` 的模块须说明 local 变体不可达 |
 | 1.10.0 | 2026-12-09 | MINOR | 原则 IV 扩展敏感信息范围：真实服务器信息与外部测试凭据不得写入可提交文件，只允许环境变量或本地未跟踪文件注入；流程检查项同步 |
 | 1.9.0 | 2026-12-09 | MINOR | 原则 II 禁止以顺手重构改变既有实现逻辑与代码组织，确需变更须给出问题、影响、替代方案、回滚与收益论证；原则 VIII 明确结构变更与逻辑变更的适用边界 |
-| 1.7.0–1.8.1 | 2026-12-09 | MINOR/PATCH | 新增原则 IX/X、附加约束 §10、CI 与发布、D-1~D-6；补依赖作用域、装配方式、配置键登记、`@NullMarked` 默认；VI/IX 补性能与注释规则；压缩重复表述与修订记录 |
+| 1.7.0–1.8.1 | 2026-12-09 | MINOR/PATCH | 新增原则 IX/X、附加约束 §10、CI 与发布、D-1~D-5；补依赖作用域、装配方式、配置键登记、`@NullMarked` 默认；VI/IX 补性能与注释规则；压缩重复表述与修订记录 |
 
 更早版本（1.5.0–1.6.2，2026-12-01）的修订说明见 Git 历史，不再在正文展开。
 
-**Version**: 1.10.0 | **Ratified**: 2026-10-21 | **Last Amended**: 2026-12-09
+**Version**: 2.0.0 | **Ratified**: 2026-10-21 | **Last Amended**: 2026-12-10

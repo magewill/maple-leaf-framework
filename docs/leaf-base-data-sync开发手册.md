@@ -25,7 +25,7 @@
     *   `routingKey`: RabbitMQ 路由键 (默认: "canal.example.exchange.routingkey")。
     *   新增：`mqType` (默认 `RABBITMQ`)、`consumerEnabled` (默认 `true`)、`handlerCacheSize`、`handlerMissLogLevel`，以及 `retry.maxAttempts`、`deadLetter.*`、`rocketmq.*` 三组嵌套配置（见 §6）。
 *   **`GXLocalCanalProperties` / `GXNacosCanalProperties`**: 两种配置来源的载体类，均通过 `@Component` + 类路径条件互斥装配，同一时刻只有一个 `GXCanalProperties` Bean。
-    *   配置来源由类路径判定：存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（从 Nacos 的 `canal.yml` 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）；不提供 `canal.config-source` 开关。
+    *   配置来源由类路径判定：存在 Nacos 配置注解时使用 `GXNacosCanalProperties`（从 Nacos 的 `canal.yml` 导入），否则使用 `GXLocalCanalProperties`（导入 `classpath:/${spring.profiles.active}/canal.yml`）。
     *   启动日志会打印实际生效来源、MQ 类型与关键容量参数。
 
 ### 2.2. RabbitMQ 配置 (`GXCanalConfig`)

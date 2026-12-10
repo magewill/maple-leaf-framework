@@ -47,7 +47,7 @@
 | I. 模块自治与按需装配 | PASS（附说明） | 仍只依赖 `leaf-base-framework` + `leaf-base-nacos`；不新增中间件依赖；新增能力用 JDK/Spring 既有 API（`ResponseCookie`、Caffeine 已传递）；不迁自动装配清单（偏差与既有模块一致） |
 | II. 稳定契约优先（NON-NEGOTIABLE） | PASS（附兼容声明） | 公开方法**只增不删**（接口补 `default logout`/`attrSSOToken`）；配置键全部保留，新增键只增不改；**两处行为变更**必须显式声明：① `cacheExpires` 默认值 `-1 → 7200`；② `GXSSOCache.get` 由"抛异常"改为"返回空 + 原因码"。逐条见下方兼容性声明表 |
 | III. 统一响应与统一异常 | PASS（附边界说明） | 未登录响应改用 `GXResultUtils.error(...)`（替换手工 `Dict` + `getWriter()`）；权限拒绝仍用 403，语义不变；`@GXLoginUserAnnotation` 解析失败改为抛 `GXBusinessException`（不再返回 null）；不新增异常类型。**边界说明**：`GXSSOCache.get/delete/kickLogin` 属"内部判定型 API"（返回空 `Dict`/布尔表示判定结果），不产出对外响应，仍由拦截器统一映射为 `GXResultUtils`，不违反 III；该边界已由 T093 登记，`AGENTS.md` §3 的对应红线见 T063 |
-| IV. 显式配置与双配置源 | **PASS（经宪法 v1.1.0 修订，T102）** | 新增 3 个配置键（`sso.config.source`、`sso.config.cache-fallback-enabled`、`sso.config.capacity`）并同步 `additional-spring-configuration-metadata.json`；`autoRefreshed` 两处统一为 `true`（F-07）；敏感值改为 `${ENV:}` 注入或启动失败（F-05）。**冲突已消解**：宪法 v1.1.0 §IV 将"显式开关"列为类路径条件不可达时的等价互斥方式，并附四条护栏（默认值保持既有行为、启动 INFO 打印生效源、互斥与默认值测试、元数据与手册登记）——本实现的 `@ConditionalOnProperty(sso.config.source, matchIfMissing=true)` 与 `GXSSOConfigSourceTest` 逐条满足；宪法同版澄清"单模块内部开关沿用模块既有前缀"，故 `cacheFallbackEnabled` 位于 `sso.config.*` 合规 |
+| IV. 显式配置与双配置源 | **PASS（2026-12-10 调整）** | 配置源恢复类路径条件互斥；此前引入的显式开关已于 2026-12-10 移除（CR-20261210-064），不再登记配置源键。`sso.config.cache-fallback-enabled`、`sso.config.capacity` 保留并同步元数据；`autoRefreshed` 两处统一为 `true`（F-07）；敏感值改为 `${ENV:}` 注入或启动失败（F-05）。 |
 | V. 空值安全与上下文纪律 | PASS | 可空返回/入参补 `@Nullable`（FR-016）；`ThreadLocal` 未新增；新增的指标计数器为无状态 `LongAdder`；`GXSSOProperties` 无资源需要释放；验证码 `ByteArrayOutputStream` 仍 try-with-resources |
 | VI. 测试与静态检查门槛 | PASS | 每个修复项先给"旧代码失败"用例（FR-021）；新增 `@SpringBootTest` 真实拦截链用例（FR-020）；并发/配置装配/验证码渲染各 1 类；不改任何编译参数；`mvn -pl leaf-base-sso test` 须全绿且用例数从 40 单调增长 |
 | VII. 命名与包结构一致性 | **PASS（已按 T102 收敛）** | 新增 `GXSSOMetrics`（`GX<概念>` 快照类型）、`GXSSOTokenStateEnums`（枚举，符合 `GX<概念>Enums`）；顺序常量 `AUTHORIZATION_ORDER`/`PERMISSION_ORDER` 并入既有 `GXSSOConstant`（符合 `GX<范围>Constant`），原 `GXSSOInterceptorOrder` 已删除；`GX` 前缀、不重命名历史类型、日志 ASCII 均合规。`Validator` 后缀由宪法 v1.1.0 §VII 新增角色认可（与仓库既有 `GXRocketMQConfigSourceValidator` 等 3 个类型对齐），本特性实际未新增该类型 |
@@ -103,10 +103,10 @@ leaf-base-sso/
     │   │   ├── Encoder.java / GifEncoder.java / Quant.java       # 改：补来源与许可声明（不重构算法）
     │   │   └── CaptchaStoreSession.java                          # 改：session 创建延迟到 put、并发消费保护
     │   ├── properties/
-    │   │   ├── GXSSOProperties.java                              # 改：删除硬编码口令/signKey、cacheExpires 默认 7200、cacheFallbackEnabled、tokenTtlSeconds、source、@Nullable
-    │   │   ├── local/GXLocalSSOConfigProperties.java             # 改：条件由"缺类"改为 sso.config.source=local
+    │   │   ├── GXSSOProperties.java                              # 改：删除硬编码口令/signKey、cacheExpires 默认 7200、cacheFallbackEnabled、tokenTtlSeconds、@Nullable
+    │   │   ├── local/GXLocalSSOConfigProperties.java             # 改：条件恢复为"缺类"判定
     │   │   ├── local/GXLocalUrlWhiteListsConfigProperties.java   # 改：同上 + ignoreResourceNotFound=true + ERROR 日志
-    │   │   ├── nacos/GXNacosSSOConfigProperties.java             # 改：autoRefreshed=true + 条件 sso.config.source=nacos(matchIfMissing)
+    │   │   ├── nacos/GXNacosSSOConfigProperties.java             # 改：autoRefreshed=true + 类路径判定
     │   │   └── nacos/GXNacosUrlWhiteListsConfigProperties.java   # 改：条件统一
     │   ├── service/
     │   │   ├── GXSSOService.java                                 # 改：补 default logout/attrSSOToken、@Nullable

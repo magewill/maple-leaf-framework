@@ -403,7 +403,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
 | 配置键 | 类型 | 说明 | 默认值 |
 | --- | --- | --- | --- |
-| `sso.config.source` | `String` | 配置源：`nacos`（默认）/ `local`（`classpath:${spring.profiles.active}/sso.yml`） | `nacos` |
 | `sso.config.encoding` | `String` | 响应与跳转编码 | `UTF-8` |
 | `sso.config.token-name` | `String` | Header 名 + Token 载荷内的字段名 | `token` |
 | `sso.config.cookie-name` | `String` | 承载 Token 的 Cookie 名 | `uid` |
@@ -437,7 +436,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
 ```yaml
 sso:
   config:
-    source: nacos
     cookie-domain: ".myapp.com"
     cookie-secure: true
     cookie-same-site: "Lax"

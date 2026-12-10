@@ -40,17 +40,6 @@ class GXRocketMQConfigPropertiesTest {
                 });
     }
 
-    @Test
-    void ignoresConfigSourceKeyBecauseSelectionIsClasspathBased() {
-        contextRunner
-                .withPropertyValues("rocketmq.config-source=local")
-                .run(context -> {
-                    assertThat(context).hasNotFailed();
-                    assertThat(context).hasSingleBean(GXNacosRocketMQConfigProperties.class);
-                    assertThat(context).doesNotHaveBean(GXLocalRocketMQConfigProperties.class);
-                });
-    }
-
     @SpringBootConfiguration
     @Import({GXLocalRocketMQConfigProperties.class, GXNacosRocketMQConfigProperties.class})
     static class TestApplication {

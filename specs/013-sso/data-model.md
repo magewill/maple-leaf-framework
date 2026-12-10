@@ -108,7 +108,6 @@
 | `sso.config.param-return-url` | 同上 | `ReturnURL` | 是 | 登录回跳参数 | 一致 |
 | `sso.config.cache-expires` | 同上 | **`7200`**（原 `-1`） | 是 | 签发 + 缓存 TTL | **不一致**（手册无此键） |
 | `sso.config.permission-uri` | 同上 | `false` | 是 | 权限判定 | 一致（手册键名 `isPermissionUri`） |
-| `sso.config.source` | 同上 | `nacos` | **新增**：配置源选择 | 启动期 | **不存在** |
 | `sso.config.cache-fallback-enabled` | 同上 | `false` | **新增**：降级开关 | 登录/校验时 | **不存在** |
 | `sso.config.capacity` | 同上 | `4096` | **新增**：注解缓存上限（FIFO 淘汰） | 首次解析时 | **不存在** |
 | `sso.config.sign-key` / `sign-algorithm` / `rsa-*` | 同上 | `null` / 保留但无读取 | **否**（`getSignKey()` 返回 `null` 并带 Javadoc 说明"保留字段、当前实现未读取"；其余字段由 `@Data` 原样生成） | 无效 | **不一致**（手册列为可用；T109 已改为"保留但无效"） |

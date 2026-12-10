@@ -70,7 +70,7 @@ Get-ChildItem -Recurse -Filter "*.java" leaf-base-sso/src/main | Select-String "
 | 匿名请求零副作用 | 未登录访问受保护 URL，插件记录调用次数 | 插件 `logout` 调用次数 = 0，缓存无写操作 |
 | URI 权限终局 | `permission-uri: true`、无注解、`isPermitted=false` | 403，不再放行 |
 | 白名单 + context-path | `server.servlet.context-path=/api`，白名单配 `/public/**`，访问 `/api/public/x` | 放行 |
-| 配置源切换 | `sso.config.source=local` + `classpath:dev/sso.yml` | 使用本地值（`loginUrl` 生效），日志 `source=local`；由 `GXSSOConfigSourceTest#sourceLocalBindsLocalBeanOnly` 锁定 |
+| 配置源选择 | 类路径存在 Nacos 注解 → Nacos；隐藏该注解 → local + `classpath:dev/sso.yml` | local 值生效（`loginUrl`）；由 `GXSSOConfigSourceTest#sourceLocalBindsLocalBeanOnlyWhenNacosClassesAreAbsent` 锁定 |
 | 验证码渲染 | `ImageCaptcha.of(4, 120, 48, false).generate(...)` | 输出以 PNG 魔数 `89 50 4E 47` 开头；GIF 以 `GIF89a` 开头；由 `CaptchaRenderTest` 锁定 |
 | 注释缓存上限 | `sso.config.capacity=16` 后访问 100 个不同 handler | 缓存不整体清空、不抛异常；由 `GXSSOConcurrencyTest#concurrentAnnotationLookupIsStable` 覆盖 |
 | 指标可读 | `GXSSOMetrics.snapshot()` | `parseSuccess`/`parseFailure`/`cacheHit`/`cacheMiss`/`denied`/`loginFailure` 等随操作单调变化 |

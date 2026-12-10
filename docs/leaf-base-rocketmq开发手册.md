@@ -30,7 +30,7 @@ Leaf-Base-RocketMQ 是 Maple-Leaf-Framework 框架中用于简化 Apache RocketM
 
 ## 2. 配置说明
 
-本模块支持通过本地配置文件 (`config/<profile>/rocket-mq.yml`) 和 Nacos 配置中心两种方式提供 `rocketmq.*` 配置。**实际装配哪个来源由类路径决定**：类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配 `GXNacosRocketMQConfigProperties`，否则装配 `GXLocalRocketMQConfigProperties`，两者互斥；本模块**不提供** `rocketmq.config-source` 之类的来源开关，写入该键不会产生任何效果，也不会触发启动失败。由于本模块硬依赖 `leaf-base-nacos`，常规部署的类路径总是包含上述注解类，因此实际生效的是 Nacos 变体，本地 `config/<profile>/rocket-mq.yml` 只在不含该注解类的定制类路径下才会被加载。两个变体都会在构造时输出一条来源日志，便于确认实际装配结果。
+本模块支持通过本地配置文件 (`config/<profile>/rocket-mq.yml`) 和 Nacos 配置中心两种方式提供 `rocketmq.*` 配置。**实际装配哪个来源由类路径决定**：类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配 `GXNacosRocketMQConfigProperties`，否则装配 `GXLocalRocketMQConfigProperties`，两者互斥。由于本模块硬依赖 `leaf-base-nacos`，常规部署的类路径总是包含上述注解类，因此实际生效的是 Nacos 变体，本地 `config/<profile>/rocket-mq.yml` 只在不含该注解类的定制类路径下才会被加载。两个变体都会在构造时输出一条来源日志，便于确认实际装配结果。
 
 ### 2.1 本地配置 (`cn.maple.rocketmq.properties.local.GXLocalRocketMQConfigProperties`)
 
@@ -197,7 +197,6 @@ rocketmq:
 **来源选择**:
 1. 类路径存在 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` → 仅装配 `GXNacosRocketMQConfigProperties`，日志 `RocketMQ数据源的配置使用的是NACOS配置`；配置值由 Spring `Environment` 提供（如 `spring.config.import=nacos:rocket-mq.yml`）。
 2. 类路径不存在该注解类 → 仅装配 `GXLocalRocketMQConfigProperties`，加载 `classpath:/${spring.profiles.active}/rocket-mq.yml`，日志 `RocketMQ config source: local.`。
-3. 不存在 `rocketmq.config-source` 开关：写入该键不会改变装配结果，也不会导致启动失败。
 
 本地 `application.yml`/`application.properties` 中的 `rocketmq.*` 始终被 Spring `Environment` 直接读取，与上述来源并存。
 

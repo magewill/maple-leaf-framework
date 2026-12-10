@@ -3,17 +3,17 @@
 **适用范围**：`GXSSOProperties` 及其子类（local/nacos）、`GXSSOConfigProperties`、`GXUrlWhiteListsConfigProperties`、`GXTokenConfigService`、`GXSSOMetrics`、日志与响应构造。
 **稳定性**：本契约描述修复后的目标语义；`[变更]`/`[新增]` 条目必须同步写入 PR 与手册。
 
-## 1. 配置源选择（`[变更]`）
+## 1. 配置源选择
 
-| `sso.config.source` | 生效 Bean | 数据来源 | 说明 |
+| 类路径条件 | 生效 Bean | 数据来源 | 说明 |
 | --- | --- | --- | --- |
-| `nacos`（默认，`matchIfMissing`） | `GXNacosSSOConfigProperties` | Nacos `sso.yml`，`autoRefreshed=true` | 与仓库现状一致；Nacos 不可用时**不得静默使用空配置**，必须 ERROR 日志 |
-| `local` | `GXLocalSSOConfigProperties` | `classpath:/${spring.profiles.active}/sso.yml` | 文件缺失：WARN + 使用默认值（`ignoreResourceNotFound=true`），不再启动失败 |
+| 存在 `NacosConfigurationProperties` | `GXNacosSSOConfigProperties` | Nacos `sso.yml`，`autoRefreshed=true` | 常规部署生效；Nacos 不可用时**不得静默使用空配置**，必须 ERROR 日志 |
+| 不存在 `NacosConfigurationProperties` | `GXLocalSSOConfigProperties` | `classpath:/${spring.profiles.active}/sso.yml` | 定制类路径；文件缺失：WARN + 使用默认值（`ignoreResourceNotFound=true`），不启动失败 |
 
 **不变式**：
-1. 两个变体必须**互斥**，且由显式开关控制，不再依赖"类路径上是否有 Nacos 类"（现状恒为 Nacos，F-06）。
-2. 白名单配置（`url.*`）必须与主配置使用**同一来源**（同一开关、同一 profile），不得一半 Nacos 一半本地。
-3. 两处 `autoRefreshed` 必须一致（`[变更]`，F-07）；启动期生效的键（`source`、`token-name`、`cookie-name`）热更新后必须 WARN"需重启生效"。
+1. 两个变体必须**互斥**，由类路径条件控制；不得引入显式配置源开关（宪法 v2.0.0）。
+2. 白名单配置（`url.*`）必须与主配置使用**同一来源**（同一类路径、同一 profile），不得一半 Nacos 一半本地。
+3. 两处 `autoRefreshed` 必须一致（`[变更]`，F-07）；启动期生效的键（`token-name`、`cookie-name`）热更新后必须 WARN"需重启生效"。
 
 ## 2. 配置键清单与默认值
 
@@ -23,7 +23,7 @@
 | --- | --- |
 | 键名风格 | kebab-case（`cache-expires`）；手册与代码必须一致 |
 | 前缀 | 主配置 `sso.config.*`；白名单 `url.white-lists` |
-| 新增键（3 个） | `sso.config.source`、`sso.config.cache-fallback-enabled`、`sso.config.capacity`（注解缓存上限，默认 4096） |
+| 新增键（2 个） | `sso.config.cache-fallback-enabled`、`sso.config.capacity`（注解缓存上限，默认 4096） |
 | 元数据 | 全部键必须登记到 `META-INF/additional-spring-configuration-metadata.json`（`[新增]` 文件，F-32） |
 | 敏感值 | `sign-key`、`rsa-*` 不得有源码默认值；`${ENV:}` 注入，缺失时按 profile 决定启动失败或 ERROR |
 | 保留但无效的键 | `sign-algorithm`、`rsa-jks-store`、`rsa-cert-store`、`rsa-alias`：手册必须标注"保留、当前无效"，或从手册删除 |
@@ -87,8 +87,7 @@
 
 | 变更 | 触发条件 | 迁移 |
 | --- | --- | --- |
-| 配置源改为显式开关 | 依赖"有 Nacos 类就走 Nacos"的部署 | 无需配置（默认即 Nacos）；本地开发设 `sso.config.source: local` |
 | 本地文件缺失不再启动失败 | 依赖"缺配置即失败"做环境校验的运维 | 由启动校验的 ERROR 日志替代 |
-| 新增 3 个配置键 | — | 全部有默认值，零迁移 |
+| 新增 2 个配置键 | — | 全部有默认值，零迁移 |
 | `GXSSOProperties` getter 不再抛异常 | 依赖 getter 抛异常做存在性判断的下游 | 启动校验已前置 |
 | 未登录改为 `GXResultUtils` | 按字段名解析的前端 | 字段名不变 |

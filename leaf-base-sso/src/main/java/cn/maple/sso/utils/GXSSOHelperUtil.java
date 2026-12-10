@@ -57,7 +57,7 @@ public class GXSSOHelperUtil {
                         if (Objects.nonNull(configProperties) && Objects.nonNull(configProperties.getConfig())) {
                             ssoConfig = configProperties.getConfig();
                         } else {
-                            LOGGER.error("event=sso.config.invalid key=config-source reason=bean-absent; using defaults without cache and plugins.");
+                            LOGGER.error("event=sso.config.invalid key=properties reason=bean-absent; using defaults without cache and plugins.");
                             ssoConfig = new GXSSOProperties();
                         }
 

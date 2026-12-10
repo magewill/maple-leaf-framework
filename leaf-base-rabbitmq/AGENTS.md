@@ -9,7 +9,7 @@
 - 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
 - 装配方式：组件扫描，由下游 `@GXEnableLeafFramework` 装配（扫描 `cn.maple` 下非自动装配类），不提供 `AutoConfiguration.imports` 入口。
 - 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
-- 配置源：当前仍按类路径条件装配（`local` 变体因编译期依赖 `leaf-base-nacos` 不可达），宪法 D-5 已登记；目标为 `<模块>.config.source`（`matchIfMissing=true`）+ 四条护栏，触碰时按 D-5 收敛，收敛前不得宣称 local 源可用。
+- 配置源：按类路径条件装配；本模块编译期依赖 `leaf-base-nacos`，常规部署只有 Nacos 变体生效，local 仅在不含 Nacos 注解的定制类路径下可达。
 
 ## 1. 模块定位
 

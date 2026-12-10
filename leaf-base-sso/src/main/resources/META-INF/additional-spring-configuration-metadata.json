@@ -15,12 +15,6 @@
   ],
   "properties": [
     {
-      "name": "sso.config.source",
-      "type": "java.lang.String",
-      "defaultValue": "nacos",
-      "description": "Configuration source: nacos (default) or local (classpath:${spring.profiles.active}/sso.yml)."
-    },
-    {
       "name": "sso.config.encoding",
       "type": "java.lang.String",
       "defaultValue": "UTF-8",

@@ -120,11 +120,11 @@
 - **Rationale**: `GXBaseCacheService` 无 CAS（R-08），无法做真正的原子合并；回读校验不新增依赖、不改变公开方法签名，且能覆盖"并发登录丢字段"的绝大多数场景。
 - **Alternatives considered**: ① 缓存层新增 `putIfAbsent`（需改 framework 接口 + 所有实现，跨模块破坏）→ 否决；② 写后回读 `loginAt` 再重试（实施期否决：`GXSSOCache#get` 在"仅覆盖 `set`"的既有测试实现下会抛异常并破坏 P-01 相关用例，且多一次缓存往返）；③ 加 JVM 内 `synchronized` 按 userId 分段（单机有效、集群无效）→ 不纳入；④ 后写整条覆盖且不自包含（会丢字段）→ 否决，改为"后写优先 + 自包含"。
 
-### D-05 双配置源：用显式开关替代"类路径条件"
+### D-05 双配置源：类路径条件，常规部署只有 Nacos
 
-- **Decision**: 两个变体的条件改为 `@ConditionalOnProperty(name = "sso.config.source", havingValue = "local")` 与 `havingValue = "nacos", matchIfMissing = true`；`@PropertySource` 的 `ignoreResourceNotFound` 改为 `true` 并打 ERROR（本地文件缺失不再导致启动失败）；`GXNacosSSOConfigProperties` 补 `autoRefreshed = true`（与白名单一致）。
-- **Rationale**: `leaf-base-nacos` 是 compile 依赖且被下游用于服务发现，改 `optional` 会让依赖它的下游丢失传递依赖（R-01）；"类路径条件"在"依赖必然存在"的前提下等于死代码。显式开关让两套实现**真实可达**（满足 FR-009），可被测试直接覆盖，且不改变任何默认行为（默认仍是 Nacos）。
-- **Alternatives considered**: ① 把 `leaf-base-nacos` 改 `provided`（破坏下游传递依赖）→ 否决；② 删除 local 变体 + 文档声明"仅 Nacos"（丢失本地开发能力，且仓库已有 `config/*/sso.yml`）→ 否决；③ 保留现状 + 文档说明（等于承认死代码）→ 违反 FR-009。
+- **Decision**: 两个变体恢复类路径条件：local 用 `@ConditionalOnMissingClass(...NacosConfigurationProperties)`，nacos 用 `@ConditionalOnClass(...)`；`@PropertySource` 的 `ignoreResourceNotFound` 保持 `true` 并打 ERROR（本地文件缺失不导致启动失败）；`GXNacosSSOConfigProperties` 保留 `autoRefreshed = true`（与白名单一致）。此前尝试的显式配置源开关已于 2026-12-10 移除（CR-20261210-064）。
+- **Rationale**: `leaf-base-nacos` 是 compile 依赖，类路径条件使 local 在常规部署不可达；这是可接受的边界，必须在 AGENTS/手册说明。不得用额外配置键掩盖依赖事实。
+- **Alternatives considered**: ① 把 `leaf-base-nacos` 改 `provided`（破坏下游传递依赖）→ 否决；② 删除 local 变体 + 文档声明"仅 Nacos"（丢失定制类路径能力，且仓库已有 `config/*/sso.yml`）→ 否决；③ 保留现状 + 文档说明（承认 local 不可达）→ 采纳；④ 显式开关（曾采用，后确认冗余并移除）。
 
 ### D-06 权限判定唯一优先级链
 

@@ -247,7 +247,7 @@
 - **FR-006**: 权限判定 MUST 收敛为唯一优先级链（`@GXIgnoreLoginIntercept` → `@GXPermissionAnnotation(Skip)` → URI 模式 → 注解模式 → `nothingAnnotationPass`），且 MUST NOT 存在"校验失败后被默认值放行"的路径（对应 F-01）；`uri == null` 时 MUST 明确 fail-closed 或 fail-open 并在文档声明。
 - **FR-007**: 安全默认值 MUST 满足：默认密钥不得为公开常量（或以 ERROR 告警 + 生产 profile 拒绝启动替代）、源码内不得出现口令、默认配置下 Token MUST 有绝对过期时间、`SameSite=None` MUST 要求 `Secure`（对应 F-03、F-04、F-05、F-18）。
 - **FR-008**: 缓存不可用时的行为 MUST 为显式可配置，默认 fail-closed；降级为本地 Token 时 MUST 使用短过期、ERROR 日志与可观测标记，且 MUST NOT 与正常模式共用同一过期策略（对应 F-02）。
-- **FR-009**: 双配置源 MUST 与实际装配一致，三种方式择一：①依赖改为 optional/provided 使类路径条件真实可达；②删除 local 变体并声明"仅支持 Nacos"；③改用显式配置源开关（`sso.config.source=local|nacos`，默认保持既有行为）使 local 变体在任意类路径下均可生效——该方式已由宪法 v1.1.0 §IV 认可，须满足其四条护栏（默认值保持、启动 INFO 打印生效源、互斥与默认值测试、元数据与手册登记）。同类配置的 `autoRefreshed` 语义 MUST 一致（对应 F-06、F-07）。
+- **FR-009**: 双配置源 MUST 与实际装配一致：local 使用 `@ConditionalOnMissingClass("com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties")`，nacos 使用 `@ConditionalOnClass(...)`；因本模块 compile 依赖 `leaf-base-nacos`，常规部署只有 Nacos 变体生效，local 仅在不含 Nacos 注解的定制类路径下可达。MUST NOT 引入显式配置源开关（宪法 v2.0.0 已移除该方案）。同类配置的 `autoRefreshed` 语义 MUST 一致（对应 F-06、F-07）。
 - **FR-010**: 并发安全结论 MUST 覆盖四类共享状态：全局静态配置（`GXSSOHelperUtil`）、注解缓存（`GXHandlerMethodAnnotationUtils`）、验证码实例（`AbstractCaptcha`）、测试夹具（全局 `setSsoConfig`），并给出各对象的现状保护手段与收敛路径（对应 F-08、F-20、F-21、F-35）。
 - **FR-011**: 性能结论 MUST 给出可复算口径：每请求 MD5/RC4/JSON/`getBean`/日志次数、`InetAddress` 触发点、插件循环次数；MUST NOT 以绝对吞吐或时延数值作为通过门槛（对应 F-25、F-26、F-27）。
 - **FR-012**: 既有测试 MUST 全部执行并记录结果（当前基线：40 执行 / 0 失败）；MUST NOT 通过删除或跳过用例来"通过"；覆盖缺口 MUST 单列为发现（对应 F-35）。

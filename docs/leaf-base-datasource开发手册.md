@@ -710,6 +710,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 - `MyBatisListenerIT`：单表增删改 + 多表事务
 - `MyBatisListenerSyncAfterCommitIT`：`sync-after-commit=true` 下的多表事务
 
+> **Seata 客户端引导文件**：本模块测试类路径内置最小 `src/test/resources/registry.conf` 与 `file.conf`，用于满足 `SeataPropertiesLoader` 在 Spring 容器创建前的初始化（取 `config.type` 与 `config.file.name`）。缺少这两个文件时，所有 Spring Boot 集成测试会在启动阶段失败，报 `config type can not be null` 或 `name can't be null`；与是否启动真实 Seata Server 无关。
+
 需要以下表：
 
 - `t_listener_user`：`id`、`username`、`score`、`status`、`created_at`、`updated_at`、`created_by`、`updated_by`、`is_deleted`、`deleted_at`、`ext`
@@ -722,6 +724,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 ```bash
 mvn -pl leaf-base-datasource -am test \
   -Dtest=MyBatisListenerIT,MyBatisListenerSyncAfterCommitIT \
+  -Dsurefire.failIfNoSpecifiedTests=false \
   -Dmaple.it.enabled=true \
   -DIT_DB_URL=jdbc:mysql://<host>:3306/test \
   -DIT_DB_USER=<user> \
@@ -743,6 +746,7 @@ mvn -pl leaf-base-datasource -am test \
 
 ```bash
 mvn -pl leaf-base-datasource -am test -Dtest=MultiDataSourceIT \
+  -Dsurefire.failIfNoSpecifiedTests=false \
   -Dmaple.it.enabled=true \
   -DIT_DB_URL=jdbc:mysql://<host>:3306/test \
   -DIT_DB1_URL=jdbc:mysql://<host>:3306/test1 \
@@ -764,6 +768,7 @@ mvn -pl leaf-base-datasource -am test -Dtest=MultiDataSourceIT \
 
 ```bash
 mvn -pl leaf-base-datasource -am test -Dtest=SeataGlobalTransactionIT \
+  -Dsurefire.failIfNoSpecifiedTests=false \
   -Dmaple.it.enabled=true -Dmaple.it.seata.enabled=true \
   -DIT_DB_URL=jdbc:mysql://<host>:3306/test \
   -DIT_DB1_URL=jdbc:mysql://<host>:3306/test1 \

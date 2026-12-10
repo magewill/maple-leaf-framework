@@ -36,13 +36,18 @@
 
 ### 2.2 Seata 配置文件
 
-模块通过 `GXLocalSeataProperties` 和 `GXNacosSeataProperties` 支持两种方式加载 Seata 配置，并会根据 Classpath 中是否存在 Nacos 客户端 (`com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties`) 自动选择加载策略。
+模块通过 `GXLocalSeataProperties` 和 `GXNacosSeataProperties` 提供两种配置入口，按类路径条件互斥装配：
 
-**配置加载优先级**：如果 Nacos 客户端存在，则优先尝试从 Nacos 加载配置；否则，从本地文件加载。
+- `GXLocalSeataProperties`：`@ConditionalOnMissingClass("com.alibaba.cloud.nacos.NacosConfigManager")`，加载 `classpath:/${spring.profiles.active}/seata.yml`。
+- `GXNacosSeataProperties`：`@ConditionalOnClass(NacosConfigManager, NacosConfigurationProperties)`，配置值由 Spring `Environment` 提供（推荐 `spring.config.import=nacos:seata.yml`）。
+
+`leaf-base-seata` 通过依赖链始终包含 Nacos 类，因此常规部署只有 Nacos 入口生效，local 入口仅在使用方排除 Nacos 类的定制类路径下可达。
+
+> **Seata 2.6.0 启动前置**：`seata-spring-boot-starter` 的 `SeataPropertiesLoader` 在 Spring 容器创建前执行，必须能解析到 `config.type` 与 `config.file.name`。仅提供本模块的 `<profile>/seata.yml`（通过 `@PropertySource` 加载）不足以保证这一阶段成功。请在 classpath 提供最小 `registry.conf` 与 `file.conf`（示例见 `leaf-base-datasource/src/test/resources/`），或在 `application.yml` / 系统属性中显式配置 `seata.config.type=file` 与 `seata.config.file.name=file.conf`。否则启动阶段会看到 `NotSupportYetException: config type can not be null` 或 `IllegalArgumentException: name can't be null`。
 
 #### 2.2.1 本地配置文件加载 (通过 `GXLocalSeataProperties`)
 
-当项目中**未**引入 Nacos 客户端依赖时，会通过 `GXLocalSeataProperties` 从本地文件系统加载 `seata.yml`。
+当类路径不存在 `com.alibaba.cloud.nacos.NacosConfigManager` 时，会通过 `GXLocalSeataProperties` 从本地文件系统加载 `seata.yml`。
 
 - **文件路径**: `classpath:/${spring.profiles.active}/seata.yml`
   - `${spring.profiles.active}` 指的是当前 Spring Boot 激活的配置文件环境，例如 `dev`, `test`, `prod`。
@@ -135,19 +140,38 @@ seata:
 
 #### 2.2.2 Nacos 配置中心加载 (通过 `GXNacosSeataProperties`)
 
-当项目中**已**引入 Nacos 客户端依赖 (即 `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 类存在于 classpath 中)，会通过 `GXNacosSeataProperties` 从 Nacos 配置中心加载 Seata 配置。
+当类路径存在 `com.alibaba.cloud.nacos.NacosConfigManager` 与 `NacosConfigurationProperties` 时，`GXNacosSeataProperties` 装配，`GXLocalSeataProperties` 不装配，保证两条入口二选一。
 
-- **Nacos 配置详情**:
-    - `dataId`: 固定为 `seata.yml`。
-    - `groupId`: 从 Spring Boot 配置属性 `spring.cloud.nacos.config.group` 或 `nacos.config.group` 获取。如果两者都未配置，Nacos 客户端通常有其默认值 (如 `DEFAULT_GROUP`)。
-    - `serverAddr`: Nacos 服务器地址，从 `spring.cloud.nacos.config.server-addr` 或 `nacos.config.server-addr` 获取。
-    - `namespace`: Nacos 命名空间 ID，从 `spring.cloud.nacos.config.namespace` 或 `nacos.config.namespace` 获取。
-    - `username` / `password`: (如果 Nacos 启用了权限控制) 分别从 `spring.cloud.nacos.username` / `spring.cloud.nacos.password` 或 `nacos.config.username` / `nacos.config.password` 获取。
-- **自动刷新**: 配置了 `autoRefreshed = true`，当 Nacos 中的 `seata.yml` 内容发生变更时，客户端的 Seata 配置会自动更新。
+- **配置值来源**：Seata 配置值最终由 Spring `Environment` 提供。推荐使用 Spring Cloud Alibaba 的 Config Data 导入：
+  ```yaml
+  spring:
+    config:
+      import: nacos:seata.yml?group=DEFAULT_GROUP&refreshEnabled=false
+  ```
+  导入后，`seata.yml` 中的 `seata.*` 会进入 `Environment`，Seata 客户端与 `GXSeataDynamicDataSourceConfig` 均可读取。
+- **注解契约**：`GXNacosSeataProperties` 上的 `@NacosConfigurationProperties(dataId = "seata.yml", autoRefreshed = true)` 保留 `dataId`、`groupId`、`serverAddr`、`namespace`、`username`、`password` 等契约。本项目当前依赖组合未引入 `nacos-spring-context`，实际拉取与刷新由上述 `spring.config.import` 的 Config Data 机制完成；若下游自行引入 `nacos-spring-context`，注解入口同样可用。
+- **Nacos 连接信息**：`groupId` 从 `spring.cloud.nacos.config.group` 或 `nacos.config.group` 获取（未显式配置时使用 `DEFAULT_GROUP`）；`serverAddr`、`namespace`、`username`、`password` 分别取 `spring.cloud.nacos.config.*` 或 `nacos.config.*`。凭据只应通过环境变量或本地未跟踪文件提供。
 
 **Nacos 中的 `seata.yml` 文件内容示例与本地配置章节中的示例相同。**
 
-### 2.3 严格模式与可观测性
+### 2.3 配置源集成验证
+
+模块提供两个测试：
+
+- `GXSeataPropertiesSpringBootTest`：验证类路径互斥装配、默认 Nacos、profile/资源缺失；local 变体通过隐藏 Nacos 注解类模拟本地类路径。
+- `GXSeataNacosConfigSourceSpringBootTest`：连接真实 Nacos，验证 `spring.config.import=nacos:seata.yml` 的值进入 `Environment`，且本地入口不装配；缺少 `NACOS_PASSWORD` / `NACOS_NAMESPACE` 时自动跳过。
+
+执行方式（Nacos 凭据只从环境变量读取）：
+
+```bash
+NACOS_PASSWORD=<password> \
+NACOS_NAMESPACE=<namespace> \
+mvn -pl leaf-base-seata test -Dtest=GXSeataNacosConfigSourceSpringBootTest
+```
+
+可选环境变量：`NACOS_SERVER_ADDR`（默认 `127.0.0.1:8848`）、`NACOS_USERNAME`（默认 `nacos`）、`NACOS_GROUP`（默认 `DEFAULT_GROUP`）。目标命名空间需预先存在 `seata.yml`，内容至少包含 `seata.it-marker: nacos-source` 与 `seata.application-id: maple-leaf-nacos-it`，否则 Nacos 用例会因配置缺失失败。
+
+### 2.4 严格模式与可观测性
 
 | 开关 | 默认 | 行为 |
 | --- | --- | --- |
@@ -158,7 +182,7 @@ seata:
 - 全部已代理：`[Seata] enabled=true, config-source=local|nacos, datasources=[...], proxied=[...]`
 - 存在未代理：`[Seata] datasource '<name>' is NOT wrapped by Seata; branches on it will not join global transactions`
 - 无动态数据源 bean：`[Seata] GXDynamicDataSource is absent, skip MyBatis-Plus datasource customization`
-- 两套配置入口同时命中：额外 WARN，并按 `nacos` 记录 `config-source=nacos`
+- 手工同时注册两个入口（正常类路径不会出现）：额外 WARN，并按 `nacos` 记录 `config-source=nacos`
 
 注意：仅引入 `leaf-base-datasource`、类路径没有 Seata 时属正常形态，数据源侧只记录 DEBUG，不会产生告警。
 
@@ -186,6 +210,7 @@ seata:
     - 通过 `@ConditionalOnMissingClass("com.alibaba.cloud.nacos.NacosConfigManager")` 注解，当项目中**未接入 Spring Cloud Alibaba Nacos 配置中心**时此类生效。
     - 使用 `@PropertySource(value = "classpath:/${spring.profiles.active}/seata.yml", factory = GXYamlPropertySourceFactory.class, ignoreResourceNotFound = false)` 从类路径下当前激活环境对应的 `seata.yml` 文件加载配置。
     - **路径约定**：文件必须位于类路径的 `<profile>/seata.yml`（通常放在 `src/main/resources/<profile>/seata.yml`）。仓库根目录的 `config/<profile>/seata.yml` 只有在被加入类路径（例如通过 `spring.config.additional-location` 或构建时打包）时才会生效。
+    - **与 Seata 启动前置的关系**：该 `@PropertySource` 在容器刷新阶段才被解析，晚于 `SeataPropertiesLoader` 的早期初始化；因此仍需按 2.2 节的“启动前置”提供 `registry.conf` / `file.conf` 或显式配置 `seata.config.type` 与 `seata.config.file.name`。
     - **失败语义**：`spring.profiles.active` 未设置，或该 profile 下文件缺失时，启动直接失败，错误信息包含未解析占位符或缺失的资源路径。这是刻意保留的显式保护，不会自动跳过 Seata。
     - 这是一个标记类，实际的 Seata 配置属性由 Seata 自身的 `@ConfigurationProperties` 机制处理。
 

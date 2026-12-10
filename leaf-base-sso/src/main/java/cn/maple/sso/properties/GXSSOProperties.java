@@ -155,11 +155,6 @@ public class GXSSOProperties {
     private int cacheExpires = DEFAULT_CACHE_EXPIRES;
 
     /**
-     * Configuration source: {@code nacos} (default) or {@code local}.
-     */
-    private String source = "nacos";
-
-    /**
      * Whether a local only token is allowed when no {@code GXSSOCache} bean is available.
      */
     private boolean cacheFallbackEnabled = false;

@@ -14,9 +14,9 @@
 
 1. 基于 `seata-spring-boot-starter` 提供 Seata 客户端接入能力。
 2. 将框架内的动态数据源能力与 Seata 整合，确保 MyBatis-Plus 使用 `GXDynamicDataSource`。
-3. 提供两套 Seata 配置加载入口：
-   - 无 Spring Cloud Alibaba Nacos Config 时，从 `classpath:/${spring.profiles.active}/seata.yml` 加载本地配置。
-   - 存在 Spring Cloud Alibaba Nacos Config 时，从 Nacos 的 `seata.yml` 加载配置并开启自动刷新。
+3. 提供两套 Seata 配置加载入口，按类路径条件互斥：
+   - 无 `com.alibaba.cloud.nacos.NacosConfigManager` 时，从 `classpath:/${spring.profiles.active}/seata.yml` 加载本地配置。
+   - 存在 Spring Cloud Alibaba Nacos Config 时，选中 Nacos 入口，配置值由 Spring `Environment` 提供（推荐 `spring.config.import=nacos:seata.yml`）。
 4. 通过条件装配控制 Seata 集成只在满足依赖条件时生效，避免无效装配或重复代理。
 
 本模块当前不承担以下职责：
@@ -35,10 +35,10 @@
    负责在未接入 Nacos Config 时加载本地 `seata.yml` 配置。
 
 3. `properties/GXNacosSeataProperties`
-   负责在接入 Nacos Config 时加载 Nacos 中的 `seata.yml` 配置，并启用自动刷新。
+   负责在接入 Spring Cloud Alibaba Nacos Config 时选中 Nacos 入口；实际配置值由 Spring `Environment` 提供（推荐 `spring.config.import=nacos:seata.yml`），并保留 `@NacosConfigurationProperties` 的连接契约。
 
 4. `src/test`
-   当前模块尚未形成稳定测试基线；后续涉及改动时，必须按变更点补齐单元测试或 Spring Boot 集成测试。
+   已建立单元测试与 Spring Boot 集成测试基线；后续涉及改动时，必须按变更点补齐单元测试或 Spring Boot 集成测试。
 
 ## 3. 强制开发规则
 
@@ -54,7 +54,7 @@
 10. 删除方法、类、变量上的冗余注释；能通过命名、类型和局部代码直接理解的内容，不再添加或保留重复解释。
 11. 清理 Javadoc 中的冗余信息，只保留必要文档；复杂方法、复杂类、条件装配入口和对外约束点可适当补充 Javadoc、边界说明和简短使用示例。
 12. 变更 `GXSeataDynamicDataSourceConfig` 时，必须保持“由 `GXDynamicDataSourceConfig` 处理物理数据源与 Seata 代理，本类只负责把 `GXDynamicDataSource` 接入 MyBatis-Plus”的职责边界，不要在这里重复包装 `DataSourceProxy`。
-13. 变更 `GXLocalSeataProperties` 或 `GXNacosSeataProperties` 时，必须维持二选一的配置加载语义，避免本地配置与 Nacos 配置同时生效。
+13. 变更 `GXLocalSeataProperties` 或 `GXNacosSeataProperties` 时，必须维持类路径条件的二选一互斥语义，避免本地配置与 Nacos 配置同时生效；不得新增配置源开关。
 14. 变更 Nacos 配置装配时，必须确认 `dataId`、`groupId`、`serverAddr`、`namespace`、`username`、`password` 与 `autoRefreshed` 行为没有被意外破坏。
 15. 变更本地配置装配时，必须确认 `spring.profiles.active` 对应目录下的 `seata.yml` 仍为唯一入口，并明确评估 `ignoreResourceNotFound = false` 的启动影响。
 16. 涉及 MyBatis-Plus、动态数据源或 Seata 条件装配的改动，不要为了风格统一重写整套自动配置链路，应优先复用现有装配点。
@@ -74,7 +74,10 @@
 4. 如果功能需要在 Spring Boot 应用真实启动后才能验证，例如条件注解、自动配置、Bean 注入、配置源切换、MyBatis-Plus 集成行为，测试用例必须模拟真实 Spring Boot 应用启动后的运行形态。优先使用 `@SpringBootTest`、`ApplicationContextRunner` 或等价方式，不能只写纯单元测试。
 5. 当前模块没有现成测试时，触及相关能力的修改不能以“暂无测试”为理由跳过验证，必须为本次改动建立最小可维护测试基线。
 6. 测试应尽量避免依赖真实外部 Seata Server 或 Nacos Server；除非变更目标就是外部集成验证，否则优先通过 Spring 上下文、条件装配和配置绑定测试验证模块契约。
-7. 模块级最小验证命令为 `mvn -pl leaf-base-seata test`。
+7. 配置源验证基线：
+   - `GXSeataPropertiesSpringBootTest`：验证类路径互斥装配、默认 Nacos、profile/资源缺失；local 变体通过隐藏 Nacos 注解类模拟本地类路径。
+   - `GXSeataNacosConfigSourceSpringBootTest`：连接真实 Nacos，验证 `spring.config.import=nacos:seata.yml` 的值进入 `Environment` 且本地入口不装配；需要 `NACOS_PASSWORD`、`NACOS_NAMESPACE`，可选 `NACOS_SERVER_ADDR`、`NACOS_USERNAME`、`NACOS_GROUP`。
+8. 模块级最小验证命令为 `mvn -pl leaf-base-seata test`。
 
 ## 5. 变更前检查清单
 
