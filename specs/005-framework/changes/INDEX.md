@@ -11,3 +11,4 @@
 | CR-20261126-056 | bugfix | applied | 无 spec 变更；`util/GXCommonUtils.java`；`util/GXMethodCacheKeyUtils.java`；`util/cglib/GXCglibUtils.java`；`util/cglib/GXBeanCopierCache.java`；`leaf-base-rabbitmq/pom.xml` | 评审修复：撤回 fillBean 过度捕获、修复可变参数数组透传、校正文档与死条件 | 2026-11-26 |
 | CR-20261126-057 | bugfix | applied | 无 spec 变更；`convert/GXCGLibDataConvert.java` | GXCGLibDataConvert 的 BeanCopier 缓存改为 ClassValue，修复与 F-16 同根因的缓存失效 | 2026-11-26 |
 | CR-20261126-058 | bugfix | applied | 无 spec 变更；`util/GXCommonUtils.java`；`convert/GXCGLibDataConvert.java`；`util/cglib/GXBeanCopierCache.java`；`util/cglib/GXCglibUtils.java` | 第二轮评审修复：反射实参对齐、配置读取静默降级、两个弱键缓存改 ClassValue 与文档订正 | 2026-11-26 |
+| CR-20261210-066 | bugfix | applied | 无 spec 变更；`properties/GXLocalAppEnvironmentProperties.java` | 修复空 prefix 注解阻塞框架 clean 构建（条件类值语义改动已回退） | 2026-12-10 |

@@ -27,6 +27,14 @@ public interface GXMybatisListenerService<T> {
         LOG.info("请自定义实现updateFieldListener监听逻辑");
     }
 
+    /**
+     * Operator-aware variant of {@link #updateFieldListener(Dict, Dict)}. Existing implementations
+     * that override the two-argument method keep working through this default delegation.
+     */
+    default void updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators) {
+        updateFieldListener(updateFieldData, conditionFieldData);
+    }
+
     default void deleteSoftListener(Dict data) {
         LOG.info("请自定义实现deleteSoftListener监听逻辑");
     }

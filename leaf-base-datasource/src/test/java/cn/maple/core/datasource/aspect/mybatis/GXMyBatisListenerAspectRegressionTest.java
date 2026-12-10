@@ -5,19 +5,27 @@ import cn.maple.core.datasource.annotation.GXMyBatisListener;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerConfigResolver;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerEventPublisher;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerMetrics;
+import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerPayloadUtils;
 import cn.maple.core.datasource.config.GXMyBatisListenerProperties;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.enums.GXModelEventNamingEnums;
 import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
 import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntitySnapshotEvent;
+import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
 import cn.maple.core.datasource.listener.GXMyBatisSyncListener;
+import cn.maple.core.datasource.mapper.GXBaseMapper;
 import cn.maple.core.datasource.service.GXMybatisListenerService;
 import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
 import cn.maple.core.framework.dto.inner.condition.GXConditionEQ;
+import cn.maple.core.framework.dto.inner.condition.GXConditionGE;
+import cn.maple.core.framework.dto.inner.condition.GXConditionLE;
 import cn.maple.core.framework.dto.inner.condition.GXConditionRaw;
+import cn.maple.core.framework.dto.inner.condition.GXExclusionDeletedFieldCondition;
+import cn.maple.core.framework.dto.inner.condition.GXIgnoreDataFilterCondition;
 import cn.maple.core.framework.dto.inner.field.GXUpdateNumberField;
 import cn.maple.core.framework.event.GXBaseEvent;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
+import cn.maple.core.framework.util.GXSpringContextUtils;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -60,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 
 class GXMyBatisListenerAspectRegressionTest {
     private final GXMyBatisListenerEventPublisher eventPublisher = newEventPublisher(new GXMyBatisListenerProperties());
@@ -251,6 +260,34 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     @Test
+    void updateFieldCallbackReceivesConditionOperators() {
+        Dict payload = Dict.create()
+                .set(GXMyBatisEventConstant.UPDATE_FIELD_DATA, Dict.create().set("score", 1))
+                .set(GXMyBatisEventConstant.CONDITION_FIELD_DATA, Dict.create().set("score", 60))
+                .set(GXMyBatisEventConstant.KEY_OPERATOR_PAIRS, Dict.create().set("score", ">="));
+        Dict param = Dict.create()
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ, OperatorUpdateFieldListener.class)
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ_NAME, "operatorUpdateFieldListener")
+                .set(GXMyBatisEventConstant.PROPAGATE_EXCEPTION, false)
+                .set(GXMyBatisEventConstant.ASYNC_DELIVERY, false)
+                .set(GXMyBatisEventConstant.DEFERRED_DELIVERY, false)
+                .set(GXMyBatisEventConstant.OPERATION_ID, "test-operator");
+        GXMyBatisModelUpdateFieldEvent<Dict> event = new GXMyBatisModelUpdateFieldEvent<>(payload,
+                GXModelEventNamingEnums.SYNC_UPDATE_FIELD.getEventType(), param,
+                GXModelEventNamingEnums.SYNC_UPDATE_FIELD.getEventName());
+        OperatorUpdateFieldListener listener = new OperatorUpdateFieldListener();
+
+        try (MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+            new GXMyBatisSyncListener().listenerUpdateField(event);
+        }
+
+        assertEquals(60, listener.conditions.get("score"));
+        assertEquals(">=", listener.operators.getStr("score"));
+    }
+
+    @Test
     void deleteSoftSkipsNullConditionPayloadWithoutThrowing() throws Throwable {
         ProceedingJoinPoint point = mockJoinPoint(new DeleteSoftMapperImpl(), DeleteSoftMapper.class.getMethod("deleteSoftCondition", Object.class, Object.class));
         Mockito.when(point.proceed()).thenReturn(1);
@@ -420,6 +457,135 @@ class GXMyBatisListenerAspectRegressionTest {
         assertEquals(List.of(60, 80), keyValuePairs.get("score"));
         assertEquals(List.of("A", "B"), keyValuePairs.get("type"));
         assertNull(keyValuePairs.get("deletedAt"));
+    }
+
+    @Test
+    void updateEntityDegradesNotInsteadOfPublishingTheInvertedCondition() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.not(c -> c.eq("age", 18)).eq("status", "A");
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.NOT_EXPRESSION), parsed.get("degradeReasons"));
+        assertEquals(Dict.create(), parsed.get("keyValuePairs"));
+        assertEquals(Dict.create(), parsed.get("keyOperatorPairs"));
+        assertTrue(parsed.getStr("rawWhereSql").contains("NOT"), parsed.getStr("rawWhereSql"));
+    }
+
+    @Test
+    void updateEntityPublishesNegatedOperatorForNotLikeInsteadOfPlainLike() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.notLike("name", "ops%");
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"), "NOT LIKE cannot be published as LIKE");
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.NOT_EXPRESSION), parsed.get("degradeReasons"));
+        assertEquals(Dict.create(), parsed.get("keyValuePairs"));
+        assertEquals(Dict.create(), parsed.get("keyOperatorPairs"));
+        assertTrue(parsed.getStr("rawWhereSql").contains("NOT"), parsed.getStr("rawWhereSql"));
+    }
+
+    @Test
+    void updateEntityDegradesUnsupportedPredicatesInsteadOfDroppingThem() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.eq("age", 18).apply("status IS TRUE").apply("EXISTS (SELECT 1)");
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION),
+                parsed.get("degradeReasons"));
+        assertEquals(Dict.create(), parsed.get("keyValuePairs"));
+        assertEquals(Dict.create(), parsed.get("keyOperatorPairs"));
+    }
+
+    @Test
+    void updateEntityDegradesStandaloneUnsupportedPredicateWithAReason() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.apply("status IS TRUE");
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION),
+                parsed.get("degradeReasons"));
+    }
+
+    @Test
+    void conditionPayloadDegradesDuplicateFieldsInsteadOfKeepingTheLastValue() {
+        Dict parsed = GXMyBatisListenerPayloadUtils.conditionPayload(
+                List.of(new GXConditionGE(null, "score", 60), new GXConditionLE(null, "score", 80)));
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.DUPLICATE_FIELD), parsed.get("degradeReasons"));
+        assertEquals(Dict.create(), parsed.get("conditionFieldData"));
+        assertEquals(Dict.create(), parsed.get("keyOperatorPairs"));
+    }
+
+    @Test
+    void conditionPayloadPublishesOperatorForSingleComparison() {
+        Dict parsed = GXMyBatisListenerPayloadUtils.conditionPayload(
+                List.of(new GXConditionGE(null, "score", 60)));
+
+        assertEquals(Boolean.TRUE, parsed.get("conditionLossless"));
+        assertEquals(60, ((Dict) parsed.get("conditionFieldData")).get("score"));
+        assertEquals(">=", ((Dict) parsed.get("keyOperatorPairs")).get("score"));
+    }
+
+    @Test
+    void conditionPayloadDegradesSuccessfulRawCondition() {
+        Dict parsed = GXMyBatisListenerPayloadUtils.conditionPayload(
+                List.of(new GXConditionRaw("status = 'A'")));
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.RAW_CONDITION), parsed.get("degradeReasons"));
+        assertEquals(Dict.create(), parsed.get("conditionFieldData"));
+        assertEquals("status = 'A'", parsed.getStr("rawConditionSql"));
+    }
+
+    @Test
+    void conditionPayloadSkipsFrameworkInternalConditions() {
+        Dict parsed = GXMyBatisListenerPayloadUtils.conditionPayload(List.of(
+                new GXExclusionDeletedFieldCondition("t", "is_deleted", 0L),
+                new GXIgnoreDataFilterCondition()));
+
+        assertEquals(Boolean.TRUE, parsed.get("conditionLossless"));
+        assertEquals(Dict.create(), parsed.get("conditionFieldData"));
+        assertEquals(Dict.create(), parsed.get("keyOperatorPairs"));
+        assertEquals(List.of(), parsed.get("degradeReasons"));
+    }
+
+    @Test
+    void wrapperOnlyUpdateBuildsConditionPayload() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.set("status", "enabled").eq("id", 7);
+        ProceedingJoinPoint point = Mockito.mock(ProceedingJoinPoint.class);
+        MethodSignature signature = Mockito.mock(MethodSignature.class);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{wrapper});
+        Mockito.when(point.getSignature()).thenReturn(signature);
+        Mockito.when(signature.getName()).thenReturn("update");
+
+        Dict source = ReflectionTestUtils.invokeMethod(updateEntityAspect, "handlePointArgs", point);
+
+        assertEquals("update", source.get("operation"));
+        assertEquals(Dict.create(), source.get("entityData"));
+        assertEquals(7, ((Dict) source.get("keyValuePairs")).get("id"));
+    }
+
+    @Test
+    void updatePointcutMatchesWrapperOnlyOverload() throws Exception {
+        Around around = GXMyBatisPlusUpdateEntityAspect.class
+                .getDeclaredMethod("around", ProceedingJoinPoint.class)
+                .getAnnotation(Around.class);
+        AspectJExpressionPointcut pointcut = new AspectJExpressionPointcut();
+        pointcut.setExpression(around.value());
+
+        assertTrue(pointcut.matches(GXBaseMapper.class.getMethod("update", Wrapper.class), GXBaseMapper.class));
+        assertTrue(pointcut.matches(GXBaseMapper.class.getMethod("update", Object.class, Wrapper.class),
+                GXBaseMapper.class));
+        assertTrue(pointcut.matches(GXBaseMapper.class.getMethod("updateById", Object.class), GXBaseMapper.class));
     }
 
     @Test
@@ -1408,6 +1574,17 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     private static class SecondListener implements GXMybatisListenerService<Object> {
+    }
+
+    private static class OperatorUpdateFieldListener implements GXMybatisListenerService<Object> {
+        private Dict conditions = Dict.create();
+        private Dict operators = Dict.create();
+
+        @Override
+        public void updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators) {
+            this.conditions = conditionFieldData;
+            this.operators = conditionOperators;
+        }
     }
 
 }

@@ -409,7 +409,7 @@ public class UserServiceImpl extends GXMyBatisBaseServiceImpl<UserMapper, UserEn
 - 方法级声明只在被切面拦截的写方法上生效（清单见 3.3.5 能力覆盖边界）；自定义 SQL 方法即使标注 `@GXMyBatisListener` 也不会产生任何投递。
 - 注解 **不会** 因为标注在监听器实现类上而生效：框架不扫描监听器类，只解析被拦截写操作的目标类型（Mapper 代理接口、批量服务类型）及其父接口/父类。给监听器类加注解不会产生任何投递。
 - 优先级：方法级声明优先于类型级；类型级优先取候选类型自身的声明，再回溯父接口/父类。父接口上的声明会被归因到真正声明它的类型（日志中的 `declaredFrom`）。
-- 去重：同一次写操作中，同一 `listenerClazz` 且同一执行模式只投递一次；多个接口声明不同监听器时各投递一次，顺序按接口全限定名稳定排序。`deduplicate=false` 仅用于兼容验证旧的多投递行为。
+- 去重：同一次写操作中，同一 `listenerClazz` 只投递一次；即使同一监听器在不同接口上分别声明为同步与异步，也按投递顺序取第一条声明的模式，不会重复投递。多个接口声明不同监听器时各投递一次，顺序按接口全限定名稳定排序。`deduplicate=false` 仅用于兼容验证旧的多投递行为。
 - `listenerClazz` 指向的 Bean 必须实现 `GXMybatisListenerService`：框架按类名首字母小写查找，找不到或类型不匹配会抛 `GXBusinessException`，按 `failed` 计一次后被隔离，业务写操作不受影响。
 
 ##### 3.3.3.2 注解参数
@@ -429,8 +429,9 @@ public class UserServiceImpl extends GXMyBatisBaseServiceImpl<UserMapper, UserEn
 | `updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs)` | 按条件更新 / 按主键更新 | 实体、条件字段、操作符 |
 | `updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs, String rawWhereSql)` | 同上（默认方法，默认转调三参版本） | 追加原始条件文本 |
 | `updateFieldListener(Dict updateFieldData, Dict conditionFieldData)` | 指定字段更新 | 更新字段、条件字段 |
-| `deleteListener(Dict data)` | 条件物理删除 | 条件字段、原始条件 |
-| `deleteSoftListener(Dict data)` | 条件软删除 | 条件字段、调用方显式传入的更新字段 |
+| `updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators)` | 同上（默认方法，默认转调两参版本） | 追加条件操作符；同步/异步语义不变 |
+| `deleteListener(Dict data)` | 条件物理删除 | 条件字段与操作符、原始条件 |
+| `deleteSoftListener(Dict data)` | 条件软删除 | 条件字段与操作符、调用方显式传入的更新字段 |
 | `saveBatchListener(Dict data)` | 批量保存 | 批次实体列表 |
 | `batchChangeListener(Dict data)` | 批量新增或更新（默认转调 `saveBatchListener`） | 批次实体列表 |
 
@@ -615,7 +616,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 
 5.  **(可选) 调整异步执行器**：如果使用了异步监听器，按 **3.3.3.6** 调整 `maple.framework.mybatis.async.listener.*`，默认配置可直接使用。
 
-6.  **声明并触发事件**：在 Mapper 接口类型/被拦截的方法上，或批量保存所在的 Service 类型及其 `saveBatch`/`saveOrUpdateBatch` 方法上标注 `@GXMyBatisListener`，然后调用被拦截的写操作（`insert`、`update`（`BaseMapper.update(entity, wrapper)`）、`updateById`、`updateFieldByCondition`、`deleteCondition`、`deleteSoftCondition`、`saveBatch`/`saveOrUpdateBatch`）。`GXMyBatisBaseServiceImpl` 与 `GXMyBatisDao` 的对应方法最终都会走到这些 Mapper 调用；`removeById`、自定义 SQL 方法、原生批量 SQL 等未被拦截的路径不会产生事件。
+6.  **声明并触发事件**：在 Mapper 接口类型/被拦截的方法上，或批量保存所在的 Service 类型及其 `saveBatch`/`saveOrUpdateBatch` 方法上标注 `@GXMyBatisListener`，然后调用被拦截的写操作（`insert`、`update`（`BaseMapper.update(entity, wrapper)` / `BaseMapper.update(wrapper)`）、`updateById`、`updateFieldByCondition`、`deleteCondition`、`deleteSoftCondition`、`saveBatch`/`saveOrUpdateBatch`）。`GXMyBatisBaseServiceImpl` 与 `GXMyBatisDao` 的对应方法最终都会走到这些 Mapper 调用；`removeById`、自定义 SQL 方法、原生批量 SQL 等未被拦截的路径不会产生事件。
 
 #### 3.3.5 监听语义、能力边界与开关
 
@@ -639,7 +640,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 | 操作 | 是否产生事件 | 说明 |
 | --- | --- | --- |
 | 单条插入 | 是 | 仅当影响行数 > 0 |
-| 按条件更新 / 按主键更新 | 是 | 按主键更新无结构化条件，只有实体快照 |
+| 按条件更新（`update(entity, wrapper)` / `update(wrapper)`） / 按主键更新 | 是 | 按主键更新无结构化条件，只有实体快照；`update(wrapper)` 无实体参数，`entityData` 为空，`wrapper.set(...)` 的 SET 字段不进入载荷 |
 | 指定字段更新 | 是 | 需提供更新字段列表 |
 | 条件软删除 | 是 | 含条件字段与调用方显式传入的更新字段；框架追加的逻辑删除列不在载荷内 |
 | **按条件物理删除** | 是 | 仅拦截 `deleteCondition` |
@@ -650,9 +651,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 
 **条件还原与降级**
 
-- 条件可被无损还原时，回调可读到 `conditionFields` 与对应操作符。
+- 条件可被无损还原时，回调可读到 `conditionFields`（删除/软删除/更新字段事件同时提供 `keyOperatorPairs`）与对应操作符。
 - 条件为空（例如只带 `set(...)` 的 `UpdateWrapper`，WHERE 段为空）视为**可无损还原**：结构化条件与原始条件文本都为空，不追加降级原因，也不计入 `degraded`。
-- 含 `OR`、函数/表达式左侧、重复字段、占位符不匹配或解析失败时，结构化条件为空，只提供原始条件文本，并通过 `degradeReasons` 标记原因；**不会伪造字段值或错位填充**。
+- 含 `OR`、`NOT (...)`、`IS TRUE`、`EXISTS`、函数/表达式左侧、重复字段、占位符不匹配或解析失败时，结构化条件为空，只提供原始条件文本，并通过 `degradeReasons` 标记原因（分别对应 `OR_EXPRESSION`、`NOT_EXPRESSION`、`UNSUPPORTED_EXPRESSION`、`NON_COLUMN_LEFT`、`DUPLICATE_FIELD`、`PARAM_MISMATCH`、`PARSE_ERROR`）；**不会伪造字段值或错位填充**。
+- `GXConditionRaw` 成功渲染时也会追加 `RAW_CONDITION` 并置 `conditionLossless=false`：结构化字段无法表达该片段，监听方必须结合 `rawConditionSql` 判断。
+- 结构化条件事件在降级时同样清空 `conditionFieldData` 与 `keyOperatorPairs`；若来源没有可渲染的原始条件片段，`rawConditionSql` 为空，此时监听方应按"条件载荷不可用"处理。
 - 取值不可克隆、或批量载荷超出分离走查深度时保留引用，并标记 `snapshotDegraded`；监听方必须把载荷视为只读。标记发生在 `strict-snapshot=true` 时，同时追加 `UNSNAPSHOTABLE_VALUE` 降级原因并计入 `degraded`；关闭时保持历史行为（保留引用、不扫描），以维持无监听路径的零开销。
 - 严格快照的扫描是**有界尽力而为**：最大深度 8、最多 4096 个节点。载荷超出预算时停止扫描并置 `snapshotScanTruncated=true`、计入一次 `degraded`、输出 `reason=scan-truncated` 的结构化告警；框架不会把"未检查完"当成"已校验为干净"，因此大载荷下请结合该标记与 `degraded` 判断。
 
@@ -673,6 +676,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 默认情况下单个监听器异常会被隔离并计入失败计数，业务写操作保持成功。需要用旧行为（同步回调异常向调用方传播、后续监听器停止执行）时设置 `propagate-exception=true`。注意：
 
 - 异步回调异常始终隔离（与开关取值无关），不会终止执行器线程，业务调用方无法观察到异步回调异常。
+- 监听器抛出的 `Error` 与 `RuntimeException` 一样按回调失败隔离并计入 `failed`，业务写操作保持成功；`VirtualMachineError`（如 `OutOfMemoryError`、`StackOverflowError`）直接上抛，不会被吞掉。
+- 监听声明解析失败（例如注解引用了缺失的类）在写操作成功后发生，会计入 `failed` 并隔离，不会让已完成的写操作向调用方抛异常。
 - 开启 `sync-after-commit` 且存在活动事务时，回调在事务提交后执行，异常被隔离并记录（事务已提交、调用方已越过提交点）；`propagate-exception` 的传播语义仅在立即投递路径（默认同步、无事务的 `sync-after-commit`）生效。
 
 **可观测性**
@@ -681,13 +686,13 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 
 **批量载荷与监听方隔离**
 
-批量事件只构建一次载荷：只有一个监听方时直接复用该载荷；存在多个监听方时，共享同一份**只读快照**——任何修改尝试都会抛 `UnsupportedOperationException`，因此既不会让监听方互相影响，也不会让内存随监听方数量线性增长。监听方如需加工数据，请先复制为新的 `Dict`。
+批量事件只构建一次载荷：只有一个监听方时直接复用该载荷；存在多个监听方时，共享同一份**只读快照**——任何修改尝试都会抛 `UnsupportedOperationException`，因此既不会让监听方互相影响，也不会让内存随监听方数量线性增长。监听方如需加工数据，请先复制为新的 `Dict`。只读包装会把数组值表示为不可变 `List`（数组本身没有只读视图），并把非 `Dict` 的 `Map` 复制为 `HashMap`；单监听方路径保留原类型，监听数组字段时应按 `Iterable` 读取。
 
 **递归触发**
 
 监听方在回调中再次写库、且被同一声明命中时，投递链会继续触发。框架在每次回调外层累计投递深度并把该深度携带到异步任务中：达到上限（`GXMyBatisListenerEventPublisher.MAX_DELIVERY_DEPTH = 5`）后不再投递，按 `failed` 计一次并输出 `reason=recursion-limit` 的结构化告警（含 `operationId`、`depth`），业务写操作返回值不受影响。确有多级联动需求时，请让监听方改走不经过被拦截声明的写入路径（原生 SQL 或未被声明的 Mapper）。
 
-`degraded` 的计数口径：**按载荷计数，每个载荷最多计一次**。以下都属于同一载荷的降级事实，同时命中时仍只计一次：更新条件无法无损还原（含 `OR`、函数左侧、重复字段、参数不匹配、解析失败）、`strict-snapshot=true` 时载荷中出现不可克隆值、扫描因超出预算被截断（`snapshotScanTruncated`）、批量载荷分离走查超出深度被截断（`snapshotDegraded` + `UNSNAPSHOTABLE_VALUE`）。计数与标记分离：标记由切面与扫描各自写入，计数统一在 `GXMyBatisListenerEventPublisher#recordDegradedIfMarked` 完成。
+`degraded` 的计数口径：**按载荷计数，每个载荷最多计一次**。以下都属于同一载荷的降级事实，同时命中时仍只计一次：更新条件无法无损还原（含 `OR`、`NOT`、`IS TRUE`/`EXISTS` 等不可结构化谓词、函数左侧、重复字段、参数不匹配、解析失败）、结构化条件含原始 SQL 片段（`RAW_CONDITION`）、`strict-snapshot=true` 时载荷中出现不可克隆值、扫描因超出预算被截断（`snapshotScanTruncated`）、批量载荷分离走查超出深度被截断（`snapshotDegraded` + `UNSNAPSHOTABLE_VALUE`）。计数与标记分离：标记由切面与扫描各自写入，计数统一在 `GXMyBatisListenerEventPublisher#recordDegradedIfMarked` 完成。
 
 **升级说明（4.3.0）**
 

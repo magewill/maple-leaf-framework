@@ -13,6 +13,7 @@ import cn.maple.core.datasource.event.GXMyBatisModelSaveEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
 import cn.maple.core.framework.event.GXBaseEvent;
+import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -80,13 +81,27 @@ public class GXMyBatisListenerEventPublisher {
         if (!isListenerEnabled() || Objects.isNull(target) || Objects.isNull(invokedMethod)) {
             return false;
         }
-        boolean declared = !resolver.resolve(resolver.mapperCandidateTypes(target), invokedMethod).isEmpty();
-        if (!declared) {
+        List<Class<?>> candidateTypes;
+        try {
+            candidateTypes = resolver.mapperCandidateTypes(target);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            recordResolutionFailure(invokedMethod, throwable);
+            return false;
+        }
+        List<GXMyBatisListenerConfigResolver.ResolvedListener> listeners =
+                resolveQuietly(candidateTypes, invokedMethod);
+        if (Objects.isNull(listeners)) {
+            return false;
+        }
+        if (listeners.isEmpty()) {
             // The aspects short-circuit here, so this is the only place where a write without any
             // listener declaration can be counted (FR-020, data-model §6).
             GXMyBatisListenerMetrics.recordSkipped();
+            return false;
         }
-        return declared;
+        return true;
     }
 
     /**
@@ -97,11 +112,47 @@ public class GXMyBatisListenerEventPublisher {
         if (!isListenerEnabled() || Objects.isNull(target) || Objects.isNull(invokedMethod)) {
             return false;
         }
-        boolean declared = !resolver.resolve(resolver.serviceCandidateTypes(target, extraType), invokedMethod).isEmpty();
-        if (!declared) {
-            GXMyBatisListenerMetrics.recordSkipped();
+        List<Class<?>> candidateTypes;
+        try {
+            candidateTypes = resolver.serviceCandidateTypes(target, extraType);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            recordResolutionFailure(invokedMethod, throwable);
+            return false;
         }
-        return declared;
+        List<GXMyBatisListenerConfigResolver.ResolvedListener> listeners =
+                resolveQuietly(candidateTypes, invokedMethod);
+        if (Objects.isNull(listeners)) {
+            return false;
+        }
+        if (listeners.isEmpty()) {
+            GXMyBatisListenerMetrics.recordSkipped();
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Resolution runs after the write already succeeded, so a failure must be counted and isolated
+     * instead of escaping to the business caller (FR-006, AGENTS.md 关键行为 15).
+     */
+    private @Nullable List<GXMyBatisListenerConfigResolver.ResolvedListener> resolveQuietly(
+            @Nullable List<Class<?>> candidateTypes, @Nullable Method invokedMethod) {
+        try {
+            return resolver.resolve(candidateTypes, invokedMethod);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            recordResolutionFailure(invokedMethod, throwable);
+            return null;
+        }
+    }
+
+    private void recordResolutionFailure(@Nullable Method invokedMethod, Throwable throwable) {
+        GXMyBatisListenerMetrics.recordFailed();
+        log.error("MyBatis listener declaration resolution failed: method={}, reason={}",
+                Objects.isNull(invokedMethod) ? null : invokedMethod.getName(), throwable.getMessage(), throwable);
     }
 
     /**
@@ -113,7 +164,16 @@ public class GXMyBatisListenerEventPublisher {
         if (!isListenerEnabled() || Objects.isNull(target)) {
             return;
         }
-        publishWithCandidates(resolver.mapperCandidateTypes(target), invokedMethod, syncEvent, asyncEvent, source);
+        List<Class<?>> candidateTypes;
+        try {
+            candidateTypes = resolver.mapperCandidateTypes(target);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            recordResolutionFailure(invokedMethod, throwable);
+            return;
+        }
+        publishWithCandidates(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
     }
 
     /**
@@ -125,7 +185,15 @@ public class GXMyBatisListenerEventPublisher {
         if (!isListenerEnabled() || Objects.isNull(target)) {
             return;
         }
-        List<Class<?>> candidateTypes = resolver.serviceCandidateTypes(target, extraType);
+        List<Class<?>> candidateTypes;
+        try {
+            candidateTypes = resolver.serviceCandidateTypes(target, extraType);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            recordResolutionFailure(invokedMethod, throwable);
+            return;
+        }
         publishWithCandidates(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
     }
 
@@ -150,7 +218,10 @@ public class GXMyBatisListenerEventPublisher {
             return;
         }
         List<GXMyBatisListenerConfigResolver.ResolvedListener> listeners =
-                resolver.resolve(candidateTypes, invokedMethod);
+                resolveQuietly(candidateTypes, invokedMethod);
+        if (Objects.isNull(listeners)) {
+            return;
+        }
         if (listeners.isEmpty()) {
             GXMyBatisListenerMetrics.recordSkipped();
             if (log.isDebugEnabled()) {
@@ -161,15 +232,29 @@ public class GXMyBatisListenerEventPublisher {
         }
         boolean asyncModeEnabled = isAsyncModeEnabled();
         String operationId = buildOperationId(invokedMethod);
-        // The scan annotates the payload; counting happens once afterwards so a payload that is both
-        // marked by its aspect and truncated by the scan is still one degraded payload (data-model §6).
-        markSnapshotDegradedIfNeeded(source, invokedMethod, operationId);
-        recordDegradedIfMarked(source);
         // 批量事件只构建一次载荷；多监听方时改为只读快照共享，避免按监听方复制（SC-005），
         // 同时任何修改尝试都会失败，不会影响其它监听方（FR-008）。
         boolean batchEvent = syncEvent == GXModelEventNamingEnums.SYNC_SAVE_BATCH_ENTITY
                 || syncEvent == GXModelEventNamingEnums.SYNC_BATCH_CHANGE;
-        Dict payload = batchEvent && listeners.size() > 1 ? GXReadOnlyPayloadUtils.wrap(source) : source;
+        Dict payload;
+        try {
+            // The scan annotates the payload; counting happens once afterwards so a payload that is
+            // both marked by its aspect and truncated by the scan is still one degraded payload
+            // (data-model §6). Preparation failures are delivery concerns and must not fail the write.
+            markSnapshotDegradedIfNeeded(source, invokedMethod, operationId);
+            recordDegradedIfMarked(source);
+            payload = batchEvent && listeners.size() > 1 ? GXReadOnlyPayloadUtils.wrap(source) : source;
+        } catch (RuntimeException exception) {
+            GXMyBatisListenerMetrics.recordFailed();
+            log.error("MyBatis listener payload preparation failed: operationId={}, method={}, reason={}",
+                    operationId, Objects.isNull(invokedMethod) ? null : invokedMethod.getName(),
+                    exception.getMessage(), exception);
+            return;
+        }
+        // One payload produces one degrade warning even when several listeners receive it.
+        GXMyBatisListenerConfigResolver.ResolvedListener firstListener = listeners.getFirst();
+        boolean firstAsync = asyncModeEnabled && firstListener.async();
+        logDegradedPayloadIfNeeded(source, firstAsync ? asyncEvent : syncEvent, firstAsync, operationId);
         // The operation id must stay visible to every asynchronous delivery of this write: the
         // executor's task decorator reads it when the task is submitted at after-commit time
         // (FR-020). It is published once around the whole loop and released once afterwards, so no
@@ -257,7 +342,6 @@ public class GXMyBatisListenerEventPublisher {
                     listener.listenerClazz().getName(), listener.declaredFrom(), exception.getMessage(), exception);
             return;
         }
-        logDegradedPayloadIfNeeded(source, naming, async, operationId);
         long startNanos = System.nanoTime();
         try {
             if (deferred) {
@@ -267,34 +351,50 @@ public class GXMyBatisListenerEventPublisher {
             } else {
                 GXEventPublisherUtils.publishEvent(event);
             }
-        } catch (RuntimeException exception) {
+        } catch (Throwable throwable) {
+            if (throwable instanceof VirtualMachineError virtualMachineError) {
+                // JVM-level failures must not be downgraded to a delivery failure.
+                throw virtualMachineError;
+            }
             // Delivery-layer failures are counted and logged exactly once here in both switch modes.
             // Callback failures never arrive as thrown exceptions: the dispatch layer already counted
             // and logged them and hands pending ones over below (T077). A rejection is already
             // counted and logged by the executor's rejection handler, so it must not inflate
             // failed as well (FR-020).
-            if (!(async && exception instanceof RejectedExecutionException)) {
+            if (!(async && throwable instanceof RejectedExecutionException)) {
                 GXMyBatisListenerMetrics.recordFailed();
                 log.error("MyBatis listener delivery failed: operationId={}, eventType={}, mode={}, listener={}, declaredFrom={}, reason={}",
                         operationId, naming.getEventType(), async ? "async" : "sync",
-                        listener.listenerClazz().getName(), listener.declaredFrom(), exception.getMessage(), exception);
+                        listener.listenerClazz().getName(), listener.declaredFrom(), throwable.getMessage(), throwable);
             }
             // Deferred deliveries (asynchronous submissions, including rejected ones, and the
             // transactional after-commit path) must never change the business result: the write is
             // already committed and the caller cannot act on the failure
             // (FR-016, contracts/listener-callback.md).
             if (!deferred && properties.isPropagateException()) {
-                throw exception;
+                if (throwable instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                if (throwable instanceof Error error) {
+                    throw error;
+                }
+                throw new GXBusinessException("MyBatis listener delivery failed", throwable);
             }
             return;
         }
-        RuntimeException pendingCallbackFailure = consumePendingCallbackFailure(event);
+        Throwable pendingCallbackFailure = consumePendingCallbackFailure(event);
         if (pendingCallbackFailure != null) {
             // Legacy behaviour (contracts/listener-callback.md): surface the original callback
-            // exception as-is so the publish loop stops and the business caller observes it. The
+            // failure as-is so the publish loop stops and the business caller observes it. The
             // dispatch layer already counted and logged it. Deferred deliveries never stash a
             // pending failure, so this branch can only be reached for inline synchronous callbacks.
-            throw pendingCallbackFailure;
+            if (pendingCallbackFailure instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (pendingCallbackFailure instanceof Error error) {
+                throw error;
+            }
+            throw new GXBusinessException("MyBatis listener callback failed", pendingCallbackFailure);
         }
         GXMyBatisListenerMetrics.recordDelivered();
         if (!deferred) {
@@ -308,13 +408,13 @@ public class GXMyBatisListenerEventPublisher {
      * Removes and returns the callback failure stashed by the dispatch layer for
      * {@code propagate-exception=true} synchronous deliveries, or {@code null} when none is pending.
      */
-    private RuntimeException consumePendingCallbackFailure(GXBaseEvent<Dict> event) {
+    private @Nullable Throwable consumePendingCallbackFailure(GXBaseEvent<Dict> event) {
         Dict param = event.getParam();
         if (Objects.isNull(param)) {
             return null;
         }
         Object pending = param.remove(GXMyBatisEventConstant.PENDING_CALLBACK_FAILURE);
-        return pending instanceof RuntimeException runtimeException ? runtimeException : null;
+        return pending instanceof Throwable throwable ? throwable : null;
     }
 
     private void emitSlowCallbackWarning(GXModelEventNamingEnums naming,

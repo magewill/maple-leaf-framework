@@ -11,6 +11,7 @@ public interface GXMybatisListenerService<T> {
     default void updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs);
     default void updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs, String rawWhereSql);
     default void updateFieldListener(Dict updateFieldData, Dict conditionFieldData);
+    default void updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators);
     default void deleteSoftListener(Dict data);
     default void deleteListener(Dict data);
     default void saveBatchListener(Dict data);
@@ -25,7 +26,8 @@ public interface GXMybatisListenerService<T> {
 | `saveEntityListener` | 单条插入成功 | 实体快照，泛型 `T` 由实现类的类型参数决定 |
 | `updateEntityListener`（3 参） | 按条件更新 / 按主键更新成功 | 更新字段 + 条件字段与操作符 |
 | `updateEntityListener`（4 参） | 同上 | 追加原始条件文本；默认委托给 3 参版本，保证旧实现继续可用 |
-| `updateFieldListener` | 指定字段更新成功 | 更新字段 + 条件字段 |
+| `updateFieldListener`（2 参） | 指定字段更新成功 | 更新字段 + 条件字段 |
+| `updateFieldListener`（3 参） | 同上 | 追加条件操作符；默认委托给 2 参版本，保证旧实现继续可用 |
 | `deleteSoftListener` | 条件软删除成功 | 条件字段 + 调用方显式传入的更新字段；框架追加的逻辑删除列不出现在载荷中 |
 | `deleteListener` | 条件物理删除成功 | 条件字段 |
 | `saveBatchListener` | 批量保存成功 | 批次实体列表，保持顺序 |
@@ -49,6 +51,8 @@ public interface GXMybatisListenerService<T> {
 | `propagate-exception=true` | 同步投递的异常按原样向业务调用方传播（旧行为），后续监听器不再执行 |
 
 - 无论哪种配置，异常 MUST NOT 导致事件被静默丢弃而不计数：回调异常由回调分发层计入 `failed` 并记录，投递层异常由发布层计入 `failed` 并记录，二者互不重复计数。
+- 回调抛出的 `Error`（`VirtualMachineError` 除外）按回调失败隔离并计入 `failed`，业务写操作保持成功；`VirtualMachineError` MUST 直接上抛，不得被吞掉。
+- 声明解析失败、只读载荷构建失败 MUST 计入 `failed` 并隔离，不得改变已成功写操作的结果（FR-006）。
 - 异步模式下异常 MUST NOT 终止执行器线程：异步回调异常始终隔离（无论 `propagate-exception` 取值），业务调用方无法观察到异步回调异常；`propagate-exception=true` 仅对同步投递生效。
 - 开启 `sync-after-commit` 且存在活动事务时，回调在事务提交后执行；此时异常被隔离并记录（事务已提交、调用方已越过提交点），`propagate-exception` 的传播与"停止后续监听器"语义不适用于该路径。无事务时 `sync-after-commit` 立即投递，传播语义与默认同步路径一致。
 

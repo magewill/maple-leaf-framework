@@ -62,7 +62,8 @@ interface GXMyBatisBaseListener {
             Dict source = updateFieldEvent.getSource();
             GXMybatisListenerService<Object> listener = resolveListener(updateFieldEvent.getParam());
             listener.updateFieldListener(convertToDict(source.getObj(GXMyBatisEventConstant.UPDATE_FIELD_DATA)),
-                    convertToDict(source.get(GXMyBatisEventConstant.CONDITION_FIELD_DATA)));
+                    convertToDict(source.get(GXMyBatisEventConstant.CONDITION_FIELD_DATA)),
+                    convertToDict(source.get(GXMyBatisEventConstant.KEY_OPERATOR_PAIRS)));
         });
     }
 
@@ -105,7 +106,7 @@ interface GXMyBatisBaseListener {
         GXMyBatisListenerTaskContext.enterDelivery();
         try {
             task.run();
-        } catch (RuntimeException exception) {
+        } catch (Throwable throwable) {
             // Callback failures are always counted and logged exactly once here, in both switch
             // modes (T024); the publish layer must not count them again.
             GXMyBatisListenerMetrics.recordFailed();
@@ -120,7 +121,12 @@ interface GXMyBatisBaseListener {
                     && Boolean.TRUE.equals(param.getBool(GXMyBatisEventConstant.DEFERRED_DELIVERY));
             LOG.error("MyBatis listener callback failed: action={}, eventType={}, mode={}, operationId={}, listener={}, reason={}",
                     action, event.getEventType(), asyncDelivery ? "async" : "sync", operationId,
-                    listenerName, exception.getMessage(), exception);
+                    listenerName, throwable.getMessage(), throwable);
+            if (throwable instanceof VirtualMachineError virtualMachineError) {
+                // JVM-level failures (OOM, StackOverflowError) must not be downgraded to an isolated
+                // callback failure even when propagate-exception is off.
+                throw virtualMachineError;
+            }
             if (!propagate || asyncDelivery || deferredDelivery) {
                 // Isolated: the failure is already counted and logged. Deferred deliveries
                 // (asynchronous, or synchronous with sync-after-commit) stay isolated even when
@@ -129,12 +135,18 @@ interface GXMyBatisBaseListener {
                 return;
             }
             if (!hasParam) {
-                throw exception;
+                if (throwable instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                if (throwable instanceof Error error) {
+                    throw error;
+                }
+                throw new GXBusinessException("MyBatis listener callback failed", throwable);
             }
-            // Surface as-is via the publish layer: stashing the original exception keeps the failure
+            // Surface as-is via the publish layer: stashing the original failure keeps the failure
             // accounting exact (callback failures counted here, delivery failures there) while the
             // business caller still observes it and the publish loop stops (T077).
-            param.set(GXMyBatisEventConstant.PENDING_CALLBACK_FAILURE, exception);
+            param.set(GXMyBatisEventConstant.PENDING_CALLBACK_FAILURE, throwable);
         } finally {
             GXMyBatisListenerTaskContext.exitDelivery();
         }

@@ -70,7 +70,6 @@ public class GXMyBatisAsyncListenerExecutorConfig {
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(normalizedAwaitTerminationSeconds);
         executor.initialize();
-        executor.getThreadPoolExecutor().prestartAllCoreThreads();
         this.eventExecutor = executor;
 
         log.info("MyBatis event async executor initialized: corePoolSize={}, maxPoolSize={}, queueCapacity={}, keepAliveSeconds={}",

@@ -4,3 +4,6 @@
 | --- | --- | --- | --- | --- | --- |
 | CR-20261125-003 | converge | applied | `tasks.md#T046` ~ `T128` | 001 收敛阶段归档 | 2026-10-29 |
 | CR-20261125-004 | task | applied | `tasks.md#T129` ~ `T132` | 001 Architecture Guard Apply 归档 | 2026-10-29 |
+| CR-20261210-065 | bugfix | applied | `contracts/listener-callback.md`、`contracts/event-payload.md` | 修复监听条件载荷与隔离边界 | 2026-12-10 |
+| CR-20261210-067 | bugfix | applied | `util/GXDBCommonUtils.java`（`assemblyUpdateWrapper`）；`it/`（新增双配置源条件 IT） | 修复 update-wrapper 条件绑定并补 local/Nacos 条件 IT | 2026-12-10 |
+| CR-20261211-068 | bugfix | applied | `aspect/mybatis/GXMyBatisPlusUpdateEntityAspect.java` | 修复 NOT LIKE 被发布为 LIKE 的操作符反转 | 2026-12-11 |

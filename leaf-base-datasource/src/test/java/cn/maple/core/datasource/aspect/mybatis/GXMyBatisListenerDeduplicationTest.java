@@ -11,6 +11,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GXMyBatisListenerDeduplicationTest {
     private final GXMyBatisListenerProperties properties = new GXMyBatisListenerProperties();
@@ -213,6 +214,35 @@ class GXMyBatisListenerDeduplicationTest {
     }
 
     private static class PlainMapperImpl implements PlainMapper {
+        @Override
+        public Object insert(Object entity) {
+            return entity;
+        }
+    }
+
+    @Test
+    void sameListenerDeclaredSyncAndAsyncIsDeliveredOnce() throws Exception {
+        Method method = AlphaAsyncModeMapper.class.getMethod("insert", Object.class);
+
+        List<GXMyBatisListenerConfigResolver.ResolvedListener> listeners =
+                resolver.resolve(resolver.mapperCandidateTypes(new DualModeMapperImpl()), method);
+
+        assertEquals(1, listeners.size(),
+                "One listener class must be delivered once even when declared in both modes");
+        assertTrue(listeners.getFirst().async(), "The first declaration by delivery order wins");
+    }
+
+    @GXMyBatisListener(listenerClazz = AlphaListener.class, runType = GXMyBatisEventConstant.MYBATIS_ASYNC_EVENT)
+    private interface AlphaAsyncModeMapper {
+        Object insert(Object entity);
+    }
+
+    @GXMyBatisListener(listenerClazz = AlphaListener.class, runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
+    private interface ZuluSyncModeMapper {
+        Object insert(Object entity);
+    }
+
+    private static class DualModeMapperImpl implements AlphaAsyncModeMapper, ZuluSyncModeMapper {
         @Override
         public Object insert(Object entity) {
             return entity;

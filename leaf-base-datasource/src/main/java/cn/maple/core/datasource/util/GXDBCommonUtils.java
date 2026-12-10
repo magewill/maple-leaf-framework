@@ -12,12 +12,12 @@ import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
 import cn.maple.core.framework.dto.inner.condition.GXCondition;
 import cn.maple.core.framework.dto.inner.condition.GXConditionIsNULL;
 import cn.maple.core.framework.dto.inner.condition.GXConditionIsNotNULL;
+import cn.maple.core.framework.dto.inner.condition.GXConditionJsonEQ;
 import cn.maple.core.framework.dto.inner.condition.GXConditionRaw;
 import cn.maple.core.framework.dto.inner.condition.GXExclusionDeletedFieldCondition;
 import cn.maple.core.framework.dto.res.GXPaginationResDto;
 import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.core.framework.exception.GXSqlInjectionException;
-import cn.maple.core.framework.util.GXCommonUtils;
 import cn.maple.core.framework.util.GXDBStringUtils;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -28,6 +28,7 @@ import org.apache.ibatis.jdbc.SQL;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -39,6 +40,13 @@ public final class GXDBCommonUtils {
     private static final Logger LOG = LoggerFactory.getLogger(GXDBCommonUtils.class);
 
     private static final int MAX_INPUT_LENGTH = 1024 * 1024;
+
+    /**
+     * Operators {@link #assemblyUpdateWrapper} can express as a scalar or collection predicate.
+     * Conditions using any other operator are skipped instead of being bound incorrectly.
+     */
+    private static final Set<String> UPDATE_WRAPPER_OPERATORS =
+            Set.of("=", "!=", ">=", ">", "<=", "<", "in", "not in");
 
     private static final Pattern SAFE_QUALIFIED_IDENTIFIER_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$");
 
@@ -236,53 +244,76 @@ public final class GXDBCommonUtils {
         if (CollUtil.isEmpty(condition)) {
             return updateWrapper;
         }
-        Dict methodNameDict = Dict.create()
-                .set("=", "eq")
-                .set("!=", "ne")
-                .set("in", "in")
-                .set("not in", "notIn")
-                .set(">=", "ge")
-                .set(">", "gt")
-                .set("<=", "le")
-                .set("<", "lt");
 
         condition.stream().filter(Objects::nonNull).forEach(c -> {
-            if (!GXExclusionDeletedFieldCondition.class.isAssignableFrom(c.getClass())) {
-                if (c instanceof GXConditionRaw) {
-                    updateWrapper.apply(c.toSegment().sql());
-                    return;
-                }
-                String column = c.getFieldExpression();
-                Object value = c.getFieldOriginalValue();
+            if (GXExclusionDeletedFieldCondition.class.isAssignableFrom(c.getClass())) {
+                return;
+            }
+            if (c instanceof GXConditionRaw) {
+                updateWrapper.apply(c.toSegment().sql());
+                return;
+            }
+            // NULL predicates are handled before the operator gate: their getOp() ("is"/"is not")
+            // is not a comparison operator and must not be filtered out by it.
+            if (c instanceof GXConditionIsNULL) {
+                updateWrapper.isNull(columnOf(c));
+                return;
+            }
+            if (c instanceof GXConditionIsNotNULL) {
+                updateWrapper.isNotNull(columnOf(c));
+                return;
+            }
+            // Resolve the operator first: conditions the update wrapper cannot express must be
+            // filtered out before anything else runs, so they neither write a column nor raise a
+            // validation error for a condition that is dropped anyway.
+            String op = c.getOp();
+            if (Objects.isNull(op) || !UPDATE_WRAPPER_OPERATORS.contains(op)) {
+                return;
+            }
+            String column = columnOf(c);
 
-                if (GXConditionIsNULL.class.isAssignableFrom(c.getClass())) {
-                    updateWrapper.isNull(CharSequenceUtil.toUnderlineCase(column));
-                    return;
-                }
-                if (GXConditionIsNotNULL.class.isAssignableFrom(c.getClass())) {
-                    updateWrapper.isNotNull(CharSequenceUtil.toUnderlineCase(column));
-                    return;
-                }
+            if (c instanceof GXConditionJsonEQ) {
+                // The predicate is JSON_VALUE(column, path) = value, which an update wrapper cannot
+                // express as "column = value". Its getFieldValue() also renders a quoted SQL literal
+                // rather than a bindable value, so it is skipped instead of being bound to the raw
+                // JSON column (which never matched anyway).
+                return;
+            }
 
-                if (Objects.isNull(value)) {
-                    throw new GXBusinessException(CharSequenceUtil.format("Condition value must not be null: {}", column));
-                }
+            // getFieldValue() is the value these conditions prepare for parameter binding.
+            // getFieldOriginalValue() renders SQL literals instead (quoted, escaped), which must
+            // not be handed to the wrapper as a bound parameter.
+            Object value = c.getFieldValue();
+            if (Objects.isNull(value)) {
+                throw new GXBusinessException(CharSequenceUtil.format("Condition value must not be null: {}", column));
+            }
 
-                if (String.class.isAssignableFrom(value.getClass())) {
-                    value = CharSequenceUtil.replace(value.toString(), "'", "");
-                }
-
-                String op = c.getOp();
-                column = CharSequenceUtil.toUnderlineCase(column);
-                String methodName = methodNameDict.getStr(op);
-
-                if (Objects.nonNull(methodName)) {
-                    GXCommonUtils.reflectCallObjectMethod(updateWrapper, methodName, true, column, value);
-                }
+            switch (op) {
+                case "=" -> updateWrapper.eq(column, value);
+                case "!=" -> updateWrapper.ne(column, value);
+                case ">=" -> updateWrapper.ge(column, value);
+                case ">" -> updateWrapper.gt(column, value);
+                case "<=" -> updateWrapper.le(column, value);
+                case "<" -> updateWrapper.lt(column, value);
+                case "in" -> updateWrapper.in(column, asCollection(value));
+                case "not in" -> updateWrapper.notIn(column, asCollection(value));
+                default -> throw new GXBusinessException(
+                        CharSequenceUtil.format("Condition operator is not supported in update wrapper: {}", op));
             }
         });
 
         return updateWrapper;
+    }
+
+    private static Collection<?> asCollection(Object value) {
+        if (value instanceof Collection<?> collection) {
+            return collection;
+        }
+        return List.of(value);
+    }
+
+    private static String columnOf(GXCondition<?> condition) {
+        return CharSequenceUtil.toUnderlineCase(condition.getFieldExpression());
     }
 
     public static <R> IPage<R> constructPageObject(Integer page, Integer pageSize) {

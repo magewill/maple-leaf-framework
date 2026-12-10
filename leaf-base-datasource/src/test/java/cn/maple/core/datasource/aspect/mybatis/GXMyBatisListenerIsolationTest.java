@@ -161,6 +161,62 @@ class GXMyBatisListenerIsolationTest {
         }
     }
 
+    @Test
+    void listenerErrorIsIsolatedCountedOnceAndKeepsNextListener() throws Throwable {
+        GXMyBatisPlusSaveEntityAspect aspect = aspectWith(new GXMyBatisListenerProperties());
+        ProceedingJoinPoint point = savePoint();
+        long failedBefore = GXMyBatisListenerMetrics.snapshot().failed();
+        long deliveredBefore = GXMyBatisListenerMetrics.snapshot().delivered();
+        BetaListener beta = new BetaListener();
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisher = Mockito.mockStatic(GXEventPublisherUtils.class);
+             MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenAnswer(invocation -> {
+                        Class<?> required = invocation.getArgument(1);
+                        return required == BetaListener.class ? beta : new ErrorListener();
+                    });
+            GXMyBatisSyncListener syncListener = new GXMyBatisSyncListener();
+            eventPublisher.when(() -> GXEventPublisherUtils.publishEvent(any())).thenAnswer(invocation -> {
+                syncListener.listenerSaveEntity(invocation.getArgument(0));
+                return null;
+            });
+
+            Object result = assertDoesNotThrow(() -> aspect.around(point));
+            assertEquals(1, result, "A listener Error must not change the business write result");
+            assertEquals(1, beta.calls.get(), "The next listener must still be invoked");
+            assertEquals(failedBefore + 1, GXMyBatisListenerMetrics.snapshot().failed(),
+                    "A listener Error must be counted as a failed callback exactly once");
+            assertEquals(deliveredBefore + 2, GXMyBatisListenerMetrics.snapshot().delivered(),
+                    "Both deliveries still count as delivered");
+        }
+    }
+
+    @Test
+    void resolutionFailureIsIsolatedCountedOnceAndPublishesNothing() throws Throwable {
+        GXMyBatisListenerProperties properties = new GXMyBatisListenerProperties();
+        GXMyBatisListenerConfigResolver failingResolver = new GXMyBatisListenerConfigResolver(properties) {
+            @Override
+            public List<GXMyBatisListenerConfigResolver.ResolvedListener> resolve(
+                    List<Class<?>> candidateTypes, Method invokedMethod) {
+                throw new IllegalStateException("resolution boom");
+            }
+        };
+        GXMyBatisListenerEventPublisher publisher =
+                new GXMyBatisListenerEventPublisher(failingResolver, properties, new StandardEnvironment());
+        GXMyBatisPlusSaveEntityAspect aspect = new GXMyBatisPlusSaveEntityAspect(publisher);
+        ProceedingJoinPoint point = savePoint();
+        long failedBefore = GXMyBatisListenerMetrics.snapshot().failed();
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisher = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            Object result = assertDoesNotThrow(() -> aspect.around(point));
+            assertEquals(1, result, "Resolution failure must not fail the completed write");
+            eventPublisher.verifyNoInteractions();
+        }
+        assertEquals(failedBefore + 1, GXMyBatisListenerMetrics.snapshot().failed(),
+                "A resolution failure must be counted exactly once");
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void asyncRejectionDoesNotFailBusinessWrite(boolean propagate) throws Throwable {
@@ -398,6 +454,13 @@ class GXMyBatisListenerIsolationTest {
         @Override
         public void saveEntityListener(Object entity) {
             throw new IllegalStateException("listener boom");
+        }
+    }
+
+    private static class ErrorListener implements GXMybatisListenerService<Object> {
+        @Override
+        public void saveEntityListener(Object entity) {
+            throw new AssertionError("listener error");
         }
     }
 

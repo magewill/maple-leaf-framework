@@ -164,7 +164,10 @@ public class GXMyBatisListenerConfigResolver {
         }
         Map<String, ResolvedListener> deduplicated = new LinkedHashMap<>();
         for (ResolvedListener listener : ordered) {
-            deduplicated.putIfAbsent(listener.listenerClazz().getName() + "|" + listener.async(), listener);
+            // One listener class is delivered at most once per write, even when it is declared in
+            // both sync and async mode on different interfaces (AGENTS.md 关键行为 9). The first
+            // declaration in delivery order wins, which keeps the choice deterministic.
+            deduplicated.putIfAbsent(listener.listenerClazz().getName(), listener);
         }
         return List.copyOf(deduplicated.values());
     }

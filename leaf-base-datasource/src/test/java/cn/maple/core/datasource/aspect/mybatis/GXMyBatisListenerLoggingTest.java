@@ -130,6 +130,24 @@ class GXMyBatisListenerLoggingTest {
     }
 
     @Test
+    void degradeLogIsEmittedOnceWhenSeveralListenersShareThePayload() throws Exception {
+        GXMyBatisListenerEventPublisher publisher = publisher(new GXMyBatisListenerProperties());
+        Method method = DualLogMapperOne.class.getMethod("insert", Object.class);
+        Dict source = Dict.create()
+                .set("id", 1)
+                .set("conditionLossless", Boolean.FALSE)
+                .set("degradeReasons", List.of(GXMyBatisListenerDegradeReasonEnums.OR_EXPRESSION));
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisher = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            publisher.publish(new DualLogMapperImpl(), method,
+                    GXModelEventNamingEnums.SYNC_SAVE_ENTITY, GXModelEventNamingEnums.ASYNC_SAVE_ENTITY, source);
+        }
+
+        long degradeLogs = messages.stream().filter(message -> message.contains("payload degraded")).count();
+        assertEquals(1, degradeLogs, "One payload must produce one degrade warning");
+    }
+
+    @Test
     void slowCallbackLogCarriesOperationIdTypeModeAndReason() throws Exception {
         GXMyBatisListenerProperties properties = new GXMyBatisListenerProperties();
         properties.setSlowCallbackThresholdMs(1L);
@@ -461,6 +479,26 @@ class GXMyBatisListenerLoggingTest {
     }
 
     private static class LogListener implements GXMybatisListenerService<Object> {
+    }
+
+    @GXMyBatisListener(listenerClazz = LogListener.class, runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
+    private interface DualLogMapperOne {
+        Object insert(Object entity);
+    }
+
+    @GXMyBatisListener(listenerClazz = SecondLogListener.class, runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
+    private interface DualLogMapperTwo {
+        Object insert(Object entity);
+    }
+
+    private static class DualLogMapperImpl implements DualLogMapperOne, DualLogMapperTwo {
+        @Override
+        public Object insert(Object entity) {
+            return entity;
+        }
+    }
+
+    private static class SecondLogListener implements GXMybatisListenerService<Object> {
     }
 
     @GXMyBatisListener(listenerClazz = FailingLogListener.class,

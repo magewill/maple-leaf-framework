@@ -19,7 +19,13 @@ public enum GXMyBatisListenerDegradeReasonEnums {
 
     NON_ABSTRACT_WRAPPER("条件对象不是可解析的标准包装器"),
 
-    UNSNAPSHOTABLE_VALUE("取值不可克隆，只能保留原始引用");
+    UNSNAPSHOTABLE_VALUE("取值不可克隆，只能保留原始引用"),
+
+    NOT_EXPRESSION("条件包含 NOT，无法还原为字段到值的单值映射"),
+
+    UNSUPPORTED_EXPRESSION("条件包含无法结构化还原的表达式"),
+
+    RAW_CONDITION("条件包含原始 SQL 片段，结构化条件不完整");
 
     private final String desc;
 

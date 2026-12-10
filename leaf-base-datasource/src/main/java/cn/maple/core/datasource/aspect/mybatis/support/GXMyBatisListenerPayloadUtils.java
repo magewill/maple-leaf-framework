@@ -11,6 +11,8 @@ import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
 import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
 import cn.maple.core.framework.dto.inner.condition.GXCondition;
 import cn.maple.core.framework.dto.inner.condition.GXConditionRaw;
+import cn.maple.core.framework.dto.inner.condition.GXExclusionDeletedFieldCondition;
+import cn.maple.core.framework.dto.inner.condition.GXIgnoreDataFilterCondition;
 import cn.maple.core.framework.dto.inner.field.GXUpdateField;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -44,24 +46,50 @@ public final class GXMyBatisListenerPayloadUtils {
      */
     public static Dict conditionPayload(@Nullable List<GXCondition<?>> conditions) {
         Dict conditionFieldData = Dict.create();
+        Dict keyOperatorPairs = Dict.create();
         List<String> rawConditions = new ArrayList<>();
         List<GXMyBatisListenerDegradeReasonEnums> degradeReasons = new ArrayList<>();
         for (GXCondition<?> condition : CollUtil.emptyIfNull(conditions)) {
             if (ObjectUtil.isNull(condition)) {
                 continue;
             }
+            if (condition instanceof GXExclusionDeletedFieldCondition
+                    || condition instanceof GXIgnoreDataFilterCondition) {
+                // Framework-internal markers steer SQL rendering; they are not user conditions and
+                // must not surface as a fabricated field/value pair in the listener payload.
+                continue;
+            }
             if (condition instanceof GXConditionRaw rawCondition) {
-                appendRawCondition(rawCondition, rawConditions, degradeReasons);
+                if (appendRawCondition(rawCondition, rawConditions, degradeReasons)) {
+                    // Typed conditions cannot represent this fragment, so the structured form is
+                    // incomplete even when the raw SQL could be rendered (FR-009/FR-010).
+                    addReason(degradeReasons, GXMyBatisListenerDegradeReasonEnums.RAW_CONDITION);
+                }
                 continue;
             }
             String fieldExpression = condition.getFieldExpression();
-            if (CharSequenceUtil.isNotBlank(fieldExpression)) {
-                conditionFieldData.set(CharSequenceUtil.toCamelCase(fieldExpression), condition.getFieldValue());
+            if (CharSequenceUtil.isBlank(fieldExpression)) {
+                continue;
+            }
+            String field = CharSequenceUtil.toCamelCase(fieldExpression);
+            if (conditionFieldData.containsKey(field)) {
+                // A second condition on the same field (for example GE + LE range) cannot be
+                // represented by one field/value pair; publishing the last value would falsify the
+                // condition (FR-009/FR-010).
+                addReason(degradeReasons, GXMyBatisListenerDegradeReasonEnums.DUPLICATE_FIELD);
+                continue;
+            }
+            conditionFieldData.set(field, condition.getFieldValue());
+            String operator = condition.getOp();
+            if (CharSequenceUtil.isNotBlank(operator)) {
+                keyOperatorPairs.set(field, normalizeOperator(operator));
             }
         }
+        boolean lossless = degradeReasons.isEmpty();
         return Dict.create()
-                .set(GXMyBatisEventConstant.CONDITION_FIELD_DATA, conditionFieldData)
-                .set(GXMyBatisEventConstant.CONDITION_LOSSLESS, degradeReasons.isEmpty())
+                .set(GXMyBatisEventConstant.CONDITION_FIELD_DATA, lossless ? conditionFieldData : Dict.create())
+                .set(GXMyBatisEventConstant.KEY_OPERATOR_PAIRS, lossless ? keyOperatorPairs : Dict.create())
+                .set(GXMyBatisEventConstant.CONDITION_LOSSLESS, lossless)
                 .set(GXMyBatisEventConstant.DEGRADE_REASONS, List.copyOf(degradeReasons))
                 .set(GXMyBatisEventConstant.RAW_CONDITION_SQL, String.join(" AND ", rawConditions));
     }
@@ -132,13 +160,43 @@ public final class GXMyBatisListenerPayloadUtils {
         }
     }
 
-    private static void appendRawCondition(GXConditionRaw rawCondition, List<String> rawConditions,
-                                          List<GXMyBatisListenerDegradeReasonEnums> degradeReasons) {
+    private static boolean appendRawCondition(GXConditionRaw rawCondition, List<String> rawConditions,
+                                              List<GXMyBatisListenerDegradeReasonEnums> degradeReasons) {
         try {
-            rawConditions.add(rawCondition.whereString());
+            String rendered = rawCondition.whereString();
+            if (CharSequenceUtil.isBlank(rendered)) {
+                return false;
+            }
+            rawConditions.add(rendered);
+            return true;
         } catch (RuntimeException exception) {
             log.warn("Raw condition skipped from listener payload: {}", exception.getMessage());
-            degradeReasons.add(GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR);
+            addReason(degradeReasons, GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR);
+            return false;
         }
+    }
+
+    private static void addReason(List<GXMyBatisListenerDegradeReasonEnums> degradeReasons,
+                                  GXMyBatisListenerDegradeReasonEnums reason) {
+        if (!degradeReasons.contains(reason)) {
+            degradeReasons.add(reason);
+        }
+    }
+
+    /**
+     * Normalizes the structured-condition operators to the same vocabulary the update-event parser
+     * uses, so listeners do not have to treat {@code is} / {@code !=} as different names.
+     */
+    private static String normalizeOperator(String operator) {
+        if ("is".equalsIgnoreCase(operator)) {
+            return "is null";
+        }
+        if ("is not".equalsIgnoreCase(operator)) {
+            return "is not null";
+        }
+        if ("!=".equals(operator)) {
+            return "<>";
+        }
+        return operator;
     }
 }

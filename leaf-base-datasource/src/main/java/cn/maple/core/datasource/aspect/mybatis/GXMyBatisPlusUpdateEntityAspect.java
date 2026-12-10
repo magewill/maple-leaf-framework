@@ -19,12 +19,17 @@ import lombok.extern.slf4j.Slf4j;
 import net.sf.jsqlparser.expression.BinaryExpression;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.ExpressionVisitorAdapter;
+import net.sf.jsqlparser.expression.NotExpression;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
+import net.sf.jsqlparser.expression.operators.conditional.XorExpression;
 import net.sf.jsqlparser.expression.operators.relational.Between;
+import net.sf.jsqlparser.expression.operators.relational.ExistsExpression;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 import net.sf.jsqlparser.expression.operators.relational.InExpression;
+import net.sf.jsqlparser.expression.operators.relational.IsBooleanExpression;
 import net.sf.jsqlparser.expression.operators.relational.IsNullExpression;
+import net.sf.jsqlparser.expression.operators.relational.LikeExpression;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -65,6 +70,9 @@ public class GXMyBatisPlusUpdateEntityAspect {
                 execution(int com.baomidou.mybatisplus.core.mapper.BaseMapper.update(
                     Object, com.baomidou.mybatisplus.core.conditions.Wrapper
                 ))
+                || execution(int com.baomidou.mybatisplus.core.mapper.BaseMapper.update(
+                    com.baomidou.mybatisplus.core.conditions.Wrapper
+                ))
                 || execution(int com.baomidou.mybatisplus.core.mapper.BaseMapper.updateById(Object))
             )
             """)
@@ -104,11 +112,19 @@ public class GXMyBatisPlusUpdateEntityAspect {
                     .set(GXMyBatisEventConstant.RAW_CONDITION_SQL, "");
         }
         if (args.length < 2) {
-            return Dict.create();
+            if (args.length < 1) {
+                return Dict.create();
+            }
+            // Wrapper-only update (BaseMapper.update(Wrapper)): there is no entity argument, so the
+            // condition is the first argument and entityData stays empty (FR-012 coverage).
+            return buildUpdatePayload(operation, Dict.create(), handleUpdateWrapper(args[0]));
         }
         Dict updateCondition = handleUpdateWrapper(args[1]);
         Dict entityData = ObjectUtil.isNull(entity) ? Dict.create() : Convert.convert(Dict.class, entity);
+        return buildUpdatePayload(operation, entityData, updateCondition);
+    }
 
+    private Dict buildUpdatePayload(String operation, Dict entityData, Dict updateCondition) {
         return Dict.create()
                 .set(GXMyBatisEventConstant.OPERATION, operation)
                 .set(GXMyBatisEventConstant.ENTITY_DATA, entityData)
@@ -158,6 +174,11 @@ public class GXMyBatisPlusUpdateEntityAspect {
         List<GXMyBatisListenerDegradeReasonEnums> degradeReasons = new ArrayList<>(conditionParseResult.degradeReasons());
         boolean tokensUsable = conditionParseResult.lossless() && !ObjectUtil.isEmpty(conditionParseResult.conditionTokens());
         if (!tokensUsable) {
+            if (conditionParseResult.lossless()) {
+                // A non-blank condition that produced no token (for example a standalone predicate
+                // the visitor cannot represent) must not be reported as a lossless empty condition.
+                degradeReasons.add(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+            }
             return degradedConditionPayload(whereSQL, degradeReasons);
         }
 
@@ -321,6 +342,57 @@ public class GXMyBatisPlusUpdateEntityAspect {
         @Override
         public <S> Void visit(IsNullExpression isNullExpression, S context) {
             appendToken(isNullExpression.getLeftExpression(), isNullExpression.isNot() ? "is not null" : "is null", 0);
+            return null;
+        }
+
+        @Override
+        public <S> Void visit(NotExpression notExpression, S context) {
+            // ExpressionVisitorAdapter only visits the inner expression, which would report
+            // NOT (age = 1) as the positive age = 1. A negation cannot be represented as one
+            // field/operator/value triple, so the payload must degrade (FR-009/FR-010).
+            markLossy(GXMyBatisListenerDegradeReasonEnums.NOT_EXPRESSION);
+            return null;
+        }
+
+        @Override
+        public <S> Void visit(ExistsExpression existsExpression, S context) {
+            markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+            return null;
+        }
+
+        @Override
+        public <S> Void visit(IsBooleanExpression isBooleanExpression, S context) {
+            markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+            return null;
+        }
+
+        @Override
+        public <S> Void visit(XorExpression xorExpression, S context) {
+            markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+            return null;
+        }
+
+        /**
+         * Default-deny for expression nodes the visitor does not handle structurally. Whatever reaches
+         * this hook cannot be represented as a field/operator/value triple, so the payload degrades
+         * instead of silently dropping the condition (FR-009/FR-010).
+         */
+        @Override
+        protected <S> Void applyExpression(Expression expression, S context) {
+            markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+            return null;
+        }
+
+        @Override
+        public <S> Void visit(LikeExpression likeExpression, S context) {
+            // jsqlparser keeps the negation out of getStringExpression(), which is always "LIKE",
+            // so the generic binary handler would publish "name NOT LIKE ?" as "name LIKE ?"
+            // (FR-009/FR-010 require the payload to degrade instead of inverting the condition).
+            if (likeExpression.isNot()) {
+                markLossy(GXMyBatisListenerDegradeReasonEnums.NOT_EXPRESSION);
+                return null;
+            }
+            appendToken(likeExpression.getLeftExpression(), likeExpression.getStringExpression(), 1);
             return null;
         }
 
