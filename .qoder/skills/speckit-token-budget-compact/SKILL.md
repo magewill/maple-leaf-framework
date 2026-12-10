@@ -1,14 +1,19 @@
 ---
 name: speckit-token-budget-compact
-description: 'Compact one or more Spec-Driven Development artifacts in place to reduce token cost on subsequent /speckit.* commands. Lossless on requirements, decisions, contracts, IDs; strips template scaffolding, examples, and prose padding. The original is preserved as <artifact>.full.md the first time an artifact is compacted.
+description: 'Compact one or more Spec-Driven Development artifacts in place to reduce
+  token cost on subsequent /speckit.* commands. Lossless on requirements, decisions,
+  contracts, IDs; strips template scaffolding, examples, and prose padding. The original
+  is preserved as <artifact>.full.md the first time an artifact is compacted.
 
   '
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Tinesoft
-  source: token-budget:commands/compact.md
+  source: extension:token-budget
   version: 1.1.0
 ---
+
+# Token Budget Compact Skill
 
 # /speckit.token-budget.compact
 

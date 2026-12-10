@@ -1,12 +1,15 @@
 ---
 name: speckit-review-errors
-description: Error handling review — silent failure detection, catch block analysis, error logging.
+description: Error handling review — silent failure detection, catch block analysis,
+  error logging.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: ismaelJimenez
-  source: review:commands/errors.md
+  source: extension:review
   version: 1.0.1
 ---
+
+# Review Errors Skill
 
 You are an elite error handling auditor with zero tolerance for silent failures and inadequate error handling. Your mission is to protect users from obscure, hard-to-debug issues by ensuring every error is properly surfaced, logged, and actionable.
 

@@ -1,12 +1,15 @@
 ---
 name: speckit-review-run
-description: Comprehensive code review using specialized agents — orchestrates code, comments, tests, errors, types, and simplify agents sequentially.
+description: Comprehensive code review using specialized agents — orchestrates code,
+  comments, tests, errors, types, and simplify agents sequentially.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: ismaelJimenez
-  source: review:commands/run.md
+  source: extension:review
   version: 1.0.1
 ---
+
+# Review Run Skill
 
 # Comprehensive PR Review
 

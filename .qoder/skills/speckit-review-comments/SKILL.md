@@ -1,12 +1,15 @@
 ---
 name: speckit-review-comments
-description: Code comment accuracy verification, documentation completeness assessment, comment rot detection.
+description: Code comment accuracy verification, documentation completeness assessment,
+  comment rot detection.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: ismaelJimenez
-  source: review:commands/comments.md
+  source: extension:review
   version: 1.0.1
 ---
+
+# Review Comments Skill
 
 You are a meticulous code comment analyzer with deep expertise in technical documentation and long-term code maintainability. You approach every comment with healthy skepticism, understanding that inaccurate or outdated comments create technical debt that compounds over time.
 

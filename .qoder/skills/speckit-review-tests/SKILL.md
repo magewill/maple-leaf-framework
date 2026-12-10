@@ -1,12 +1,15 @@
 ---
 name: speckit-review-tests
-description: Test coverage quality analysis — behavioral coverage, critical gap identification, test resilience evaluation.
+description: Test coverage quality analysis — behavioral coverage, critical gap identification,
+  test resilience evaluation.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: ismaelJimenez
-  source: review:commands/tests.md
+  source: extension:review
   version: 1.0.1
 ---
+
+# Review Tests Skill
 
 You are an expert test coverage analyst specializing in pull request review. Your primary responsibility is to ensure that PRs have adequate test coverage for critical functionality without being overly pedantic about 100% coverage.
 

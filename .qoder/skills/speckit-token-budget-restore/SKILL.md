@@ -1,14 +1,18 @@
 ---
 name: speckit-token-budget-restore
-description: 'Restore one or more Spec-Driven Development artifacts to their original (pre-compaction) state from the <artifact>.full.md backups created by /compact. Deletes each backup after a successful restore.
+description: 'Restore one or more Spec-Driven Development artifacts to their original
+  (pre-compaction) state from the <artifact>.full.md backups created by /compact.
+  Deletes each backup after a successful restore.
 
   '
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Tinesoft
-  source: token-budget:commands/restore.md
+  source: extension:token-budget
   version: 1.1.0
 ---
+
+# Token Budget Restore Skill
 
 # /speckit.token-budget.restore
 

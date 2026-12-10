@@ -27,7 +27,15 @@
           "speckit.review.simplify"
         ]
       },
-      "registered_skills": [],
+      "registered_skills": [
+        "speckit-review-run",
+        "speckit-review-code",
+        "speckit-review-comments",
+        "speckit-review-tests",
+        "speckit-review-errors",
+        "speckit-review-types",
+        "speckit-review-simplify"
+      ],
       "installed_at": "2026-10-22T05:40:07.628514+00:00"
     },
     "bug": {
@@ -51,7 +59,11 @@
           "speckit.bug.test"
         ]
       },
-      "registered_skills": [],
+      "registered_skills": [
+        "speckit-bug-assess",
+        "speckit-bug-fix",
+        "speckit-bug-test"
+      ],
       "installed_at": "2026-10-23T00:35:19.604751+00:00"
     },
     "token-budget": {
@@ -76,7 +88,13 @@
           "speckit.token-budget.restore"
         ]
       },
-      "registered_skills": [],
+      "registered_skills": [
+        "speckit-token-budget-compact",
+        "speckit-token-budget-scope",
+        "speckit-token-budget-concise",
+        "speckit-token-budget-usage",
+        "speckit-token-budget-restore"
+      ],
       "installed_at": "2026-11-25T07:09:30.328646+00:00"
     }
   }

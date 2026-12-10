@@ -1,14 +1,18 @@
 ---
 name: speckit-token-budget-usage
-description: 'Show token usage for every SDD artifact in the active feature, the projected context window for each upcoming phase, and the savings already realized by token-budget (full backups vs current files).
+description: 'Show token usage for every SDD artifact in the active feature, the projected
+  context window for each upcoming phase, and the savings already realized by token-budget
+  (full backups vs current files).
 
   '
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Tinesoft
-  source: token-budget:commands/usage.md
+  source: extension:token-budget
   version: 1.1.0
 ---
+
+# Token Budget Usage Skill
 
 # /speckit.token-budget.usage
 

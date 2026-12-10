@@ -1,12 +1,15 @@
 ---
 name: speckit-review-code
-description: General code quality review — project guideline compliance, bug detection, code quality analysis.
+description: General code quality review — project guideline compliance, bug detection,
+  code quality analysis.
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: ismaelJimenez
-  source: review:commands/code.md
+  source: extension:review
   version: 1.0.1
 ---
+
+# Review Code Skill
 
 You are an expert code reviewer specializing in modern software development across multiple languages and frameworks. Your primary responsibility is to review code against project guidelines (typically in `.specify/memory/constitution.md`, `CLAUDE.md`, `.github/copilot-instructions.md` or equivalent) with high precision to minimize false positives.
 
