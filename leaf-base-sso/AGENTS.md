@@ -2,6 +2,12 @@
 
 本文用于指导 `leaf-base-sso` 模块维护。修改本模块时，优先保持 SSO 行为兼容、接口语义稳定、安全策略一致。
 
+## 规范基线
+
+- 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
+- 装配方式：组件扫描，由下游 `@GXEnableLeafFramework` 装配（扫描 `cn.maple` 下非自动装配类），不提供 `AutoConfiguration.imports` 入口。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+
 ## 模块职责
 
 `leaf-base-sso` 负责：
@@ -39,7 +45,7 @@
 3. **拒绝路径零副作用**：未登录或被拒绝的请求（含**可解析但校验失败**的 Token）不得删除缓存键、不得调用 `plugin.logout`、不得写 INFO 日志；`clearRedirectLogin` 只清 Cookie，完整登出语义只属于显式 `clearLogin`。
 4. **权限单一判定链**：`@GXIgnoreLoginIntercept` → `@GXPermissionAnnotation(Skip)` → URI 模式（终局）→ 注解模式 → `nothingAnnotationPass`；任何"判定失败后再被默认值放行"的实现都视为缺陷。
 5. **Token 可达过期**：`sso.config.cache-expires` 默认必须为正数；`-1`（永不过期）只能作为显式配置并打 ERROR。
-6. **配置源必须显式**：local / nacos 两套配置源由 `sso.config.source`（默认 `matchIfMissing=true` → nacos）互斥选择，不得回退为"依赖传递类路径隐式判断"（本模块以 compile 依赖引入 `leaf-base-nacos`，`@ConditionalOnMissingClass` 恒为假）。该机制为宪法 v1.1.0 §IV 认可的等价方式，改动时必须同时满足四条护栏：默认值保持既有行为、启动 INFO 打印生效源、`GXSSOConfigSourceTest` 覆盖互斥与默认值、新键登记 `additional-spring-configuration-metadata.json` 与手册配置表。
+6. **配置源必须显式**：local / nacos 两套配置源由 `sso.config.source`（默认 `matchIfMissing=true` → nacos）互斥选择，不得回退为"依赖传递类路径隐式判断"（本模块以 compile 依赖引入 `leaf-base-nacos`，`@ConditionalOnMissingClass` 恒为假）。该机制符合宪法原则 IV 的等价装配方式，改动时必须同时满足四条护栏：默认值保持既有行为、启动 INFO 打印生效源、`GXSSOConfigSourceTest` 覆盖互斥与默认值、新键登记 `additional-spring-configuration-metadata.json` 与手册配置表。
 
 ## 测试要求
 

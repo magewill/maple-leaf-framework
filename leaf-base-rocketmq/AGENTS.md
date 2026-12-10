@@ -2,6 +2,13 @@
 
 本文用于指导 `leaf-base-rocketmq` 模块维护。修改本模块时，优先保持 RocketMQ 配置装配、消息发送语义和对外发送契约稳定。
 
+## 规范基线
+
+- 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
+- 装配方式：组件扫描，由下游 `@GXEnableLeafFramework` 装配（扫描 `cn.maple` 下非自动装配类），不提供 `AutoConfiguration.imports` 入口。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+- 配置源：当前仍按类路径条件装配（`local` 变体因编译期依赖 `leaf-base-nacos` 不可达），宪法 D-5 已登记；目标为 `<模块>.config.source`（`matchIfMissing=true`）+ 四条护栏，触碰时按 D-5 收敛，收敛前不得宣称 local 源可用。
+
 ## 模块职责
 
 `leaf-base-rocketmq` 负责：
@@ -27,7 +34,7 @@
 
 1. 消息目的地拼装必须保持 `topic`、空 `tag`、`topic:tag` 约定稳定。
 2. `messageKey`、`body`、`deliverTime` 的处理会影响上游调用方和 RocketMQ 控制台排障方式，不能随意改变。
-3. 配置来源由类路径判定：`@ConditionalOnClass` 装配 `GXNacosRocketMQConfigProperties`，`@ConditionalOnMissingClass` 装配 `GXLocalRocketMQConfigProperties`，两者互斥；不提供 `rocketmq.config-source` 开关，不得在代码或文档中重新承诺该键存在。互斥装配语义不得随意改变。
+3. 配置来源当前由类路径判定：`@ConditionalOnClass` 装配 `GXNacosRocketMQConfigProperties`，`@ConditionalOnMissingClass` 装配 `GXLocalRocketMQConfigProperties`，两者互斥。宪法 D-5 已登记该偏差，目标方案为 `rocketmq.config.source`（`matchIfMissing=true`）+ 四条护栏，触碰时收敛；收敛前不得在代码或文档中宣称已支持该键。
 4. 异步发送回调必须明确处理成功、非 `SEND_OK`、空结果和异常分支；最终失败除 `error` 日志外，还需回调可选的 `GXRocketMQAsyncSendFailureHandler`。`sendAsync` 的方法签名、返回值与异常语义不得变更。
 5. CDC 无效消息、未知 op、关闭开关、监听器过滤等分支必须保持可观测：解析失败/未知 op 走 `warn` + 计数（可选转发 `maple.framework.cdc.dead-letter-topic`）后正常返回；监听器异常必须逐个隔离、保证其余监听器执行，最后汇总抛 `GXCdcDispatchException`。
 6. CDC 运行期开关优先读取 `maple.framework.cdc.active-status`，未配置时回退旧键 `cdc.active.status`；新代码不得只依赖旧键。

@@ -2,6 +2,12 @@
 
 本文用于指导 `leaf-base-redisson` 模块维护。修改本模块时，优先保护 Redisson 连接配置、Spring Cache、可靠主题、延迟队列转发链路和基础工具语义。
 
+## 规范基线
+
+- 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
+- 装配方式：组件扫描，由下游 `@GXEnableLeafFramework` 装配（扫描 `cn.maple` 下非自动装配类），不提供 `AutoConfiguration.imports` 入口。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+
 ## 模块职责
 
 `leaf-base-redisson` 负责：

@@ -4,24 +4,12 @@
 **AMQP 1.0**（Spring Boot 4.2 + `spring-amqp-client` + Qpid ProtonJ2），修改本模块时优先保持发送语义、
 拓扑契约与对外服务契约的兼容性，不要重新引入经典协议 API。
 
-## 通用硬性规则
+## 规范基线
 
-1. 每次修改只能触碰当前 Maven 模块；确需跨模块时，先说明触发原因、受影响模块、替代方案和最小改动集合。
-2. 现有代码已经在生产环境使用，不得随意更改对外接口规范、配置语义、默认行为、异常语义或序列化契约；必须变更时，同步补充兼容说明、迁移路径和回归测试。
-3. 在确保原有功能正确的前提下完善实现；修改既有逻辑前，先用测试锁定当前成功、失败、空值、边界和回归路径。
-4. 基础框架代码必须优先审查性能、线程安全、资源释放和并发可见性；线程池与虚拟线程都能满足需求时，优先使用虚拟线程。
-5. 空值处理必须支持 JSpecify 规范：新增或修改 API、DTO、配置属性、回调、集合元素和异步结果时，明确 `@NullMarked`、`@Nullable` 或等价约束。
-6. 严格遵循测试驱动最佳实践：先写或调整能暴露问题的测试，再实现最小代码变更，最后运行模块级验证命令。
-7. 涉及改动的点都要检查测试用例是否完整；覆盖不足时补齐成功、失败、异常、空值、边界和回归场景。
-8. 功能只有在 Spring Boot 应用运行后才能验证时，使用 `@SpringBootTest` 或等价方式模拟真实启动后的 Bean 装配、条件配置、监听器、异步流程和配置绑定。
-9. 修改线程安全或性能相关代码时，必须补充严格测试；无法自动化时在提交说明写清手工压测命令、样本规模和观察指标。
-10. 所有 `log` 日志内容必须使用 ASCII 字符；面向用户的异常消息可以使用中文。
-11. 不要随便把已存在代码抽取成单独方法或类；只有抽取后的逻辑至少被两个位置复用，或能显著降低复杂度且不破坏语义时，才允许抽取。
-12. 删除方法、类、变量上的冗余注释；只保留语义说明、边界条件、异常约定等必要内容。
-13. 复杂方法、复杂类、公共扩展点或使用方式不直观的能力，应补充必要 Javadoc；使用门槛较高时给出简短示例。
-14. 精准命令胜过陈词滥调：直接给出 `mvn -o -B -pl leaf-base-rabbitmq test`、`rg "类名|方法名" leaf-base-rabbitmq/src/test` 这类具体步骤。
-15. 控制 `AGENTS.md` 长度与结构，建议保持在 200 行以内。
-16. 持续优化迭代：当 Agent 的实际输出与预期目标出现偏差时，把偏差改写成下一次可执行、可检查的规则。
+- 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
+- 装配方式：组件扫描，由下游 `@GXEnableLeafFramework` 装配（扫描 `cn.maple` 下非自动装配类），不提供 `AutoConfiguration.imports` 入口。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+- 配置源：当前仍按类路径条件装配（`local` 变体因编译期依赖 `leaf-base-nacos` 不可达），宪法 D-5 已登记；目标为 `<模块>.config.source`（`matchIfMissing=true`）+ 四条护栏，触碰时按 D-5 收敛，收敛前不得宣称 local 源可用。
 
 ## 1. 模块定位
 
@@ -115,18 +103,18 @@
 
 ## 5. 能力边界
 
-| 能力 | 状态 | 替代方案 |
-| --- | --- | --- |
-| 排他队列声明 | 不支持 | 调用方自行持有连接并用 `openReceiver`/`openSender` 声明 |
-| 拓扑管理 | 依赖 Management API | 关闭 `management.enabled` 后改用部署期声明（IaC / rabbitmqadmin） |
-| 批量发送 | 不支持 | 调用方循环发送；吞吐不足时在业务侧合并消息体 |
-| 延迟/优先级/TTL | 未封装 | 通过 `MessageProperties` 自行设置（TTL 映射为 AMQP 1.0 `timeToLive`） |
-| 死信治理 | 未封装 | 部署方在 Broker 侧配置 DLX，并依赖监听器 `REJECT` 语义 |
-| 消费端重试策略 | 交给调用方 | 监听器内重投或 `REQUEUE`；容器按 `recovery-backoff` 重建链路 |
-| 消息大小前置校验 | 未实现 | 由调用方控制载荷大小，Broker 侧限制兜底 |
-| 指标暴露 | 仅监听计数 | 通过 `MeterRegistry` 采集 `rabbitmq.listener.messages.*` |
-| Nacos 动态刷新 | 不支持 | 重启生效；需要热更新时改用 `spring.config.import` |
-| 独立关闭监听基础设施 | 不支持 | `@EnableAmqp` 随 `GXRabbitMQConfig` 一并生效；需要完全禁用时不要引入本模块 |
+| 能力 | 状态 | 原因 | 替代方案 |
+| --- | --- | --- | --- |
+| 排他队列声明 | 不支持 | AMQP 1.0 无排他队列语义 | 调用方自行持有连接并用 `openReceiver`/`openSender` 声明 |
+| 拓扑管理 | 依赖 Management API | 拓扑操作不在 AMQP 1.0 协议内 | 关闭 `management.enabled` 后改用部署期声明（IaC / rabbitmqadmin） |
+| 批量发送 | 不支持 | 发送 API 仅支持单条消息，未封装批量 | 调用方循环发送；吞吐不足时在业务侧合并消息体 |
+| 延迟/优先级/TTL | 未封装 | AMQP 1.0 标准仅有 TTL，延迟与优先级无标准属性 | 通过 `MessageProperties` 自行设置（TTL 映射为 AMQP 1.0 `timeToLive`） |
+| 死信治理 | 未封装 | DLX 属 Broker 侧策略，客户端不代为声明 | 部署方在 Broker 侧配置 DLX，并依赖监听器 `REJECT` 语义 |
+| 消费端重试策略 | 交给调用方 | 重试语义由监听器与业务决定，容器只重建链路 | 监听器内重投或 `REQUEUE`；容器按 `recovery-backoff` 重建链路 |
+| 消息大小前置校验 | 未实现 | 上限由 Broker 配置决定，客户端无法预知 | 由调用方控制载荷大小，Broker 侧限制兜底 |
+| 指标暴露 | 仅监听计数 | 当前仅注册监听计数，未接入 Micrometer | 通过 `MeterRegistry` 采集 `rabbitmq.listener.messages.*` |
+| Nacos 动态刷新 | 不支持 | 属性绑定非动态刷新，需重启生效 | 重启生效；需要热更新时改用 `spring.config.import` |
+| 独立关闭监听基础设施 | 不支持 | `@EnableAmqp` 与配置类同生命周期，无独立开关 | `@EnableAmqp` 随 `GXRabbitMQConfig` 一并生效；需要完全禁用时不要引入本模块 |
 
 ## 6. 测试要求
 

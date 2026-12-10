@@ -2,6 +2,12 @@
 
 本文用于指导 `leaf-base-framework` 模块维护。该模块是 Maple Leaf Framework 的基础核心，修改时必须优先保持公共契约、默认行为和跨模块兼容性稳定。
 
+## 规范基线
+
+- 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
+- 装配方式：`AutoConfiguration.imports` 自动装配，下游引入依赖即生效。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+
 ## 模块职责
 
 `leaf-base-framework` 负责：
