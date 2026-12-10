@@ -316,6 +316,26 @@ class MyBatisListenerIT {
     }
 
     @Test
+    void singleUpsertHelpersBypassTheListenerChain() {
+        // BaseMapper.insertOrUpdate(T) is a default method that calls insert/updateById on the same
+        // proxy, and IService.saveOrUpdate(T) only delegates to it, so neither re-enters the Mapper
+        // proxy and no aspect can observe the write. The behaviour is pinned here because the manual
+        // declares it as an explicit capability boundary (FR-012).
+        ListenerUserEntity inserted = newEntity("upsert-insert", 1);
+        userMapper.insertOrUpdate(inserted);
+        assertEquals(1, countRowsOf(TABLE_NAME), "insertOrUpdate must persist a new row");
+        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "insertOrUpdate(T) must not deliver a save event");
+        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(), "insertOrUpdate(T) must not deliver an update event");
+
+        inserted.setScore(5);
+        userMapper.insertOrUpdate(inserted);
+        assertEquals(5, jdbcTemplate.queryForObject(
+                "SELECT score FROM " + TABLE_NAME + " WHERE id = ?", Integer.class, inserted.getId()));
+        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "insertOrUpdate(T) on an existing row stays silent");
+        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(), "insertOrUpdate(T) on an existing row stays silent");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void saveBatchDeliversOneEventWithDetachedEntityValues() {
         ListenerUserEntity first = newEntity("batch-a", 1);

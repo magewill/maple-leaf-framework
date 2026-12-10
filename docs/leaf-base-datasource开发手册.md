@@ -646,7 +646,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 | **按条件物理删除** | 是 | 仅拦截 `deleteCondition` |
 | **按主键物理删除** | **否** | 可能被配置为逻辑删除，无法判定真实语义 |
 | 通用服务层批量保存/批量新增或更新 | 是 | 整批一个事件 |
-| `BaseMapper.insert(Collection)`、`updateById(Collection)`、`insertOrUpdate(Collection[, int | BiPredicate])` 等官方 JDBC 批量 API | **否** | 由 `BatchSqlSession` 直接执行语句，不经过被拦截的单条写方法，Mapper 代理层拿不到逐条结果；需要监听时改用 `saveBatch`/`saveOrUpdateBatch`，或把监听声明放到调用这些 API 的 Service 类型级声明上 |
+| 单条 `BaseMapper.insertOrUpdate(T)`、`IService.saveOrUpdate(T)` | **否** | 这两个方法由接口默认方法（`insertOrUpdate`）或直接委托（`saveOrUpdate`）在**同一代理内部**自调用 `insert`/`updateById`，内层调用不经过 Mapper 代理，切面收不到调用，因此不产生事件。需要事件时改用 `GXMyBatisBaseService#updateOrCreate`（按主键/条件分派到被拦截的 `update` 或 `save`，实测各投递一次） |
+| `BaseMapper.insert(Collection)`、`updateById(Collection)`、`insertOrUpdate(Collection[, int | BiPredicate])` 等官方 JDBC 批量 API | **否** | 由 `BatchSqlSession` 直接执行语句，不经过被拦截的单条写方法，Mapper 代理层拿不到逐条结果。该缺口**无法**通过"把声明放到 Service 类型级声明上"绕过：`getBaseMapper()` 返回的是 Mapper 代理，不在批量切点 `target(ServiceImpl)` 的范围内（实测仍为 0 次投递）；需要监听时改用 `saveBatch`/`saveOrUpdateBatch` |
 | 自定义批量、原生批量 SQL | **否** | 不经过被拦截的调用路径 |
 
 **条件还原与降级**

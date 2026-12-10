@@ -34,6 +34,17 @@ public final class GXReadOnlyPayloadUtils {
         return wrapDict(payload, new IdentityHashMap<>());
     }
 
+    /**
+     * Whether the dict is already a shared read-only snapshot built by {@link #wrap(Dict)}.
+     *
+     * <p>The dispatch layer must not copy such a snapshot with a generic converter: Hutool rebuilds
+     * a plain mutable {@code Dict}, which would silently hand every listener a writable top-level
+     * payload and break the read-only contract (contracts/event-payload.md 载荷可变性).</p>
+     */
+    public static boolean isReadOnly(Dict payload) {
+        return payload instanceof ReadOnlyDict;
+    }
+
     private static Dict wrapDict(Dict payload, Map<Object, Object> wrapped) {
         ReadOnlyDict copy = new ReadOnlyDict();
         // Register the copy before recursing: the batch aspect writes one entity list under both

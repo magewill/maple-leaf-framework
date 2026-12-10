@@ -10,6 +10,7 @@ import cn.maple.core.datasource.config.GXMyBatisListenerProperties;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.enums.GXModelEventNamingEnums;
 import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
+import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntitySnapshotEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
 import cn.maple.core.datasource.listener.GXMyBatisSyncListener;
@@ -1192,6 +1193,39 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     @Test
+    void sharedReadOnlyPayloadStaysReadOnlyAtTheCallbackEntryPoint() {
+        List<Dict> rows = List.of(Dict.create().set("id", 1L));
+        Dict source = Dict.create()
+                .set(GXMyBatisEventConstant.OPERATION, "batchChange")
+                .set(GXMyBatisEventConstant.ENTITY_DATA, rows)
+                .set(GXMyBatisEventConstant.BATCH_ENTITIES, rows);
+        Dict shared = cn.maple.core.datasource.aspect.mybatis.support.GXReadOnlyPayloadUtils.wrap(source);
+        RecordingBatchChangeListener listener = new RecordingBatchChangeListener();
+        Dict param = Dict.create()
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ, RecordingBatchChangeListener.class)
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ_NAME, "recordingBatchChangeListener")
+                .set(GXMyBatisEventConstant.PROPAGATE_EXCEPTION, false)
+                .set(GXMyBatisEventConstant.ASYNC_DELIVERY, false)
+                .set(GXMyBatisEventConstant.DEFERRED_DELIVERY, false)
+                .set(GXMyBatisEventConstant.OPERATION_ID, "test-read-only");
+        GXMyBatisModelSaveBatchEntityEvent<Dict> event = new GXMyBatisModelSaveBatchEntitySnapshotEvent<>(shared,
+                GXModelEventNamingEnums.SYNC_BATCH_CHANGE.getEventType(), param,
+                GXModelEventNamingEnums.SYNC_BATCH_CHANGE.getEventName());
+
+        try (MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+            new GXMyBatisSyncListener().listenerBatchChange(event);
+        }
+
+        assertNotNull(listener.received, "The listener must receive the shared payload");
+        // A generic conversion at the dispatch layer would rebuild a mutable Dict and silently void
+        // the read-only contract (contracts/event-payload.md 载荷可变性).
+        assertThrows(UnsupportedOperationException.class, () -> listener.received.set("hacked", 1));
+        assertThrows(UnsupportedOperationException.class, () -> listener.received.remove("operation"));
+    }
+
+    @Test
     void largeBatchWriteKeepsItsResultAndDeliversOnce() throws Throwable {
         // 1,000 rows x 120 fields is more than the GXBaseEvent snapshot node budget: re-snapshotting
         // the batch payload inside the event constructor would throw and fail the already-written
@@ -1551,6 +1585,15 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     private static class SharedBatchListenerOne implements GXMybatisListenerService<Object> {
+    }
+
+    private static class RecordingBatchChangeListener implements GXMybatisListenerService<Object> {
+        private Dict received;
+
+        @Override
+        public void batchChangeListener(Dict data) {
+            this.received = data;
+        }
     }
 
     private static class SharedBatchListenerTwo implements GXMybatisListenerService<Object> {

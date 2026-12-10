@@ -8,6 +8,7 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.TypeUtil;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerMetrics;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerTaskContext;
+import cn.maple.core.datasource.aspect.mybatis.support.GXReadOnlyPayloadUtils;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.event.*;
 import cn.maple.core.datasource.service.GXMybatisListenerService;
@@ -213,6 +214,12 @@ interface GXMyBatisBaseListener {
     private Dict convertToDict(Object source) {
         if (ObjectUtil.isNull(source)) {
             return Dict.create();
+        }
+        if (source instanceof Dict dict && GXReadOnlyPayloadUtils.isReadOnly(dict)) {
+            // A batch payload shared by several listeners is already a read-only snapshot. Passing it
+            // through the converter would rebuild a mutable Dict and silently void the read-only
+            // contract at the listener entry point (contracts/event-payload.md 载荷可变性).
+            return dict;
         }
         Dict dict = Convert.convert(Dict.class, source);
         return ObjectUtil.defaultIfNull(dict, Dict.create());
