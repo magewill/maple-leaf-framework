@@ -7,11 +7,11 @@
   ],
   "integration_settings": {
     "codebuddy": {
-      "script": "ps",
+      "script": "sh",
       "invoke_separator": "."
     },
     "qodercli": {
-      "script": "ps",
+      "script": "sh",
       "invoke_separator": "-"
     }
   },

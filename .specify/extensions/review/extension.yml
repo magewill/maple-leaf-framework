@@ -27,8 +27,6 @@ provides:
     - name: "detect-changed-files-bash"
       file: "scripts/bash/detect-changed-files.sh"
       executable: true
-    - name: "detect-changed-files-powershell"
-      file: "scripts/powershell/detect-changed-files.ps1"
       executable: true
 
   commands:

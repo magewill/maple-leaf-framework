@@ -2,7 +2,6 @@
 description: Comprehensive code review using specialized agents — orchestrates code, comments, tests, errors, types, and simplify agents sequentially.
 scripts:
   sh: scripts/bash/detect-changed-files.sh
-  ps: scripts/powershell/detect-changed-files.ps1
 ---
 
 # Comprehensive PR Review

@@ -5,7 +5,6 @@ description: >
   /compact. Deletes each backup after a successful restore.
 scripts:
   sh: scripts/bash/compact_helper.sh
-  ps: scripts/powershell/compact_helper.ps1
 ---
 
 # /speckit.token-budget.restore

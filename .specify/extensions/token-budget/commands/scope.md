@@ -6,7 +6,6 @@ description: >
   /speckit.implement to keep their working context lean.
 scripts:
   sh: scripts/bash/estimate_tokens.sh
-  ps: scripts/powershell/estimate_tokens.ps1
 ---
 
 # /speckit.token-budget.scope

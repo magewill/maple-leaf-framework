@@ -5,7 +5,6 @@ description: >
   already realized by token-budget (full backups vs current files).
 scripts:
   sh: scripts/bash/estimate_tokens.sh
-  ps: scripts/powershell/estimate_tokens.ps1
 ---
 
 # /speckit.token-budget.usage

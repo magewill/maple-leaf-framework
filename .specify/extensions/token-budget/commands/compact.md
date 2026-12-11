@@ -7,7 +7,6 @@ description: >
   time an artifact is compacted.
 scripts:
   sh: scripts/bash/compact_helper.sh
-  ps: scripts/powershell/compact_helper.ps1
 ---
 
 # /speckit.token-budget.compact
