@@ -54,9 +54,11 @@
 | --- | --- | --- |
 | 单条事件 | 可变副本 | 每个监听方拿到独立的防御性快照，修改只影响自身 |
 | 批量事件（1 个监听方） | 可变副本 | 复用切面构建的载荷，仅该监听方可写 |
-| 批量事件（≥2 个监听方） | **只读共享快照** | 所有监听方共享同一份载荷；顶层与嵌套的 `put`/`remove`/`compute`/视图修改均抛 `UnsupportedOperationException` |
+| 批量事件（≥2 个监听方） | **只读共享快照** | 所有监听方共享同一份载荷；顶层与嵌套的写入口（`put`/`remove`/`compute*`/`merge`/`replace*`/`replaceAll`/`putFirst`/`putLast`/`pollFirstEntry`/`pollLastEntry`，以及 `entrySet`/`keySet`/`values`/`sequenced*`/`reversed` 的视图写操作）均抛 `UnsupportedOperationException` |
 
-只读包装会把数组值表示为不可变 `List`（数组本身没有只读视图），并把非 `Dict` 的 `Map` 复制为 `HashMap`；单监听方路径保留原类型。监听方读取数组字段时应按 `Iterable` 处理。
+只读包装会把数组值表示为不可变 `List`（数组本身没有只读视图），`Set` 保持为不可变 `Set`，非 `Dict` 的 `Map` 复制为不可变 `LinkedHashMap`（保留迭代顺序；`SortedMap` 的排序语义不保留）；单监听方路径保留原类型。监听方读取数组字段时应按 `Iterable` 处理。
+
+循环引用或嵌套超过 64 层、节点超过 100000 的载荷抛 `IllegalArgumentException`，不再以 `StackOverflowError` 泄漏。可变叶子对象（`Date`、自定义 POJO）仍按引用共享，本契约只保证容器结构不可写。
 
 **批量载荷的实体隔离**：四种批量事件类型一律由 `GXMyBatisModelSaveBatchEntitySnapshotEvent`（`GXMyBatisModelSaveBatchEntityEvent` 的子类）承载，发布组件按"整批一次快照"处理。为保证"修改载荷不影响业务对象"在批量路径同样成立，切面在构建载荷时把实体自有的可变值（`Date`、`Calendar`、数组、集合、`Map`，如 `ext`）复制为载荷私有副本（一对一复制、共享引用只复制一次、最大深度 32）。切面不得改写调用方传入的 `Dict`/`Map` 行（`Convert` 在这类入参下会返回调用方实例），必须为载荷新建行。走查超出深度 32 时保留实体引用，并置 `snapshotDegraded=true` 与 `UNSNAPSHOTABLE_VALUE` 降级原因（计入 `degraded`），不得按干净快照发布。
 

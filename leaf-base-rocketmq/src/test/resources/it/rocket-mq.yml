@@ -4,3 +4,5 @@ rocketmq:
   producer:
     group: leaf-rocketmq-it-local-group
     send-message-timeout: 3000
+    access-key: "${ROCKETMQ_ACCESS_KEY:}"
+    secret-key: "${ROCKETMQ_SECRET_KEY:}"

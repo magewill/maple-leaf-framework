@@ -26,7 +26,7 @@ Leaf-Base-RocketMQ 是 Maple-Leaf-Framework 框架中用于简化 Apache RocketM
 
 - leaf-base-framework：框架基础模块
 - leaf-base-nacos：Nacos 配置中心模块
-- rocketmq-spring-boot-starter：RocketMQ 官方 Spring Boot 启动器（版本：2.3.3）
+- rocketmq-spring-boot-starter：RocketMQ 官方 Spring Boot 启动器（版本：2.3.6，以模块 `pom.xml` 的 `rocketmq-spring-boot-starter.version` 为准）
 
 ## 2. 配置说明
 
@@ -39,79 +39,36 @@ Leaf-Base-RocketMQ 是 Maple-Leaf-Framework 框架中用于简化 Apache RocketM
 激活条件：类路径**不存在** `com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties` 时装配本地源（`@ConditionalOnMissingClass`）。由于本模块依赖 `leaf-base-nacos`，该注解类通常存在，本地源在默认依赖下不会装配。
 
 ```yaml
-rocketmq: # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQConfigProperties 的 @ConfigurationProperties(prefix = "rocketmq")，前缀应为 rocketmq
-  # 是否启用 RocketMQ 功能，默认为 true。如果设置为 false，则不会初始化生产者。
-  enabled: true
+rocketmq: # 前缀由 @ConfigurationProperties(prefix = "rocketmq") 决定，必须为 rocketmq
   # RocketMQ NameServer 地址，**必填**。多个地址用分号 (;) 分隔。
   # 示例: "192.168.1.100:9876;192.168.1.101:9876"
   name-server: "127.0.0.1:9876"
-  # 生产者组名，**必填**。建议使用应用名或业务模块名作为前缀，保证全局唯一。
-  # 示例: "my_app_order_producer_group"
-  producer-group: "default_producer_group"
-  # 发送消息超时时间（毫秒），默认为 3000 (3秒)。
-  send-message-timeout: 3000
-  # 消息体压缩阈值（字节）。当消息体大小超过此值时，SDK会自动进行压缩。默认为 4096 (4KB)。
-  compress-message-body-threshold: 4096
-  # 同步发送模式下，发送失败时的重试次数。默认为 2 次。
-  # 注意：这不包括第一次发送尝试。总共会尝试 1 + retryTimesWhenSendFailed 次。
-  retry-times-when-send-failed: 2
-  # 异步发送模式下，发送失败时的重试次数。默认为 2 次。
-  retry-times-when-send-async-failed: 2
-  # 是否开启VIP通道，默认为 true。如果 NameServer 版本较低 (如低于 3.5.8)，可能需要设置为 false。
-  # VIP通道允许客户端直接连接到Broker，绕过NameServer进行消息发送，可以提高发送性能。
-  vip-channel-enabled: true
-  # RocketMQ AccessKey，用于ACL (Access Control List) 权限控制。如果 Broker 开启了ACL，则必须配置。
-  access-key: ""
-  # RocketMQ SecretKey，用于ACL权限控制。如果 Broker 开启了ACL，则必须配置。
-  secret-key: ""
-  # 实例名称，默认为 "DEFAULT"
-  instance-name: "DEFAULT"
-  # 客户端回调线程数，默认为CPU核心数
-  client-callback-executor-threads: #不设置为系统默认
-  # 拉取消息的线程数，默认为CPU核心数
-  pull-message-thread-pool-nums: #不设置为系统默认
-  # 单元化模式下，单元名称
-  unit-name: ""
-  # 是否开启了OpenTelemetry Tracing，默认为false
-  open-telemetry-tracing-enabled: false
-```
-
-**注意：** `GXLocalRocketMQConfigProperties` 类中并没有显式定义上述所有配置项的字段，它依赖于 Spring Boot 的 `@ConfigurationProperties` 自动绑定机制。实际可配置的属性以 RocketMQ Spring Boot Starter 官方文档为准，此处列出的是常见配置。
-    # 是否启用 RocketMQ 功能，默认为 true。如果设置为 false，则不会初始化生产者。
-    enabled: true
-    # RocketMQ NameServer 地址，**必填**。多个地址用分号 (;) 分隔。
-    # 示例: "192.168.1.100:9876;192.168.1.101:9876"
-    name-server: "127.0.0.1:9876"
+  producer:
     # 生产者组名，**必填**。建议使用应用名或业务模块名作为前缀，保证全局唯一。
     # 示例: "my_app_order_producer_group"
-    producer-group: "default_producer_group"
+    group: "my_app_order_producer_group"
     # 发送消息超时时间（毫秒），默认为 3000 (3秒)。
     send-message-timeout: 3000
-    # 消息体压缩阈值（字节）。当消息体大小超过此值时，SDK会自动进行压缩。默认为 4096 (4KB)。
+    # 消息体压缩阈值（字节）。当消息体大小超过此值时，SDK 会自动压缩。默认为 4096 (4KB)。
     compress-message-body-threshold: 4096
-    # 同步发送模式下，发送失败时的重试次数。默认为 2 次。
-    # 注意：这不包括第一次发送尝试。总共会尝试 1 + retryTimesWhenSendFailed 次。
+    # 同步发送失败时的重试次数，默认为 2（不含第一次尝试）。
     retry-times-when-send-failed: 2
-    # 异步发送模式下，发送失败时的重试次数。默认为 2 次。
+    # 异步发送失败时的重试次数，默认为 2。
     retry-times-when-send-async-failed: 2
-    # 是否开启VIP通道，默认为 true。如果 NameServer 版本较低 (如低于 3.5.8)，可能需要设置为 false。
-    # VIP通道允许客户端直接连接到Broker，绕过NameServer进行消息发送，可以提高发送性能。
-    vip-channel-enabled: true
-    # RocketMQ AccessKey，用于ACL (Access Control List) 权限控制。如果 Broker 开启了ACL，则必须配置。
-    access-key: ""
-    # RocketMQ SecretKey，用于ACL权限控制。如果 Broker 开启了ACL，则必须配置。
-    secret-key: ""
+    # 单条消息最大字节数，默认 4MB。
+    max-message-size: 4194304
+    # RocketMQ AccessKey，用于 ACL 权限控制。Broker 开启 ACL 时必须配置。
+    # 真实凭据不得写入可提交文件，用环境变量注入。
+    access-key: "${ROCKETMQ_ACCESS_KEY:}"
+    # RocketMQ SecretKey，用于 ACL 权限控制。Broker 开启 ACL 时必须配置。
+    secret-key: "${ROCKETMQ_SECRET_KEY:}"
     # 实例名称，默认为 "DEFAULT"
     instance-name: "DEFAULT"
-    # 客户端回调线程数，默认为CPU核心数
-    client-callback-executor-threads: #不设置为系统默认
-    # 拉取消息的线程数，默认为CPU核心数
-    pull-message-thread-pool-nums: #不设置为系统默认
-    # 单元化模式下，单元名称
-    unit-name: ""
-    # 是否开启了OpenTelemetry Tracing，默认为false
-    open-telemetry-tracing-enabled: false
 ```
+
+**配置键层级**：`rocketmq-spring-boot-starter` 2.3.6 的 `RocketMQProperties` 中，生产者相关键全部位于 `rocketmq.producer.*` 之下（`group`、`access-key`、`secret-key`、`send-message-timeout`、`compress-message-body-threshold`、`retry-times-when-send-failed`、`retry-times-when-send-async-failed`、`max-message-size`、`instance-name` 等），顶层标量键只有 `rocketmq.name-server` 与 `rocketmq.access-channel`（另有 `producer`/`consumer`/`pull-consumer` 三个对象组）。写成顶层的 `rocketmq.producer-group`、`rocketmq.access-key` 不会被绑定：`@ConditionalOnProperty(prefix = "rocketmq", value = {"name-server", "producer.group"})` 不成立，只配置生产者时 `DefaultMQProducer` 与 `RocketMQTemplate` 都不会创建，ACL 凭据也会静默失效。验证记录见 `specs/006-rocketmq/changes/CR-20261211-072.md`。
+
+**注意：** `GXLocalRocketMQConfigProperties` 类中没有显式定义上述字段，`rocketmq.*` 由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定；实际可配置属性以 starter 的 `spring-configuration-metadata.json` 为准。
 
 ### 2.2 Nacos 配置 (`cn.maple.rocketmq.properties.nacos.GXNacosRocketMQConfigProperties`)
 
@@ -130,65 +87,20 @@ rocketmq: # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQC
 
 ```yaml
 rocketmq:
-    # Nacos中配置的NameServer地址，会覆盖本地配置
-    name-server: "your-nacos-managed-nameserver1:9876;your-nacos-managed-nameserver2:9876"
-    # Nacos中配置的生产者组名
-    producer-group: "nacos_configured_producer_group"
-    send-message-timeout: 5000 # 示例：Nacos中配置了不同的超时时间
-    access-key: "nacosConfiguredAccessKey"
-    secret-key: "nacosConfiguredSecretKey"
-    # ... 其他所有在 RocketMQ Spring Boot Starter 中支持的属性均可在 Nacos 中配置 ...
+  # Nacos 中配置的 NameServer 地址，会覆盖本地配置
+  name-server: "your-nacos-managed-nameserver1:9876;your-nacos-managed-nameserver2:9876"
+  producer:
+    # 生产者组名
+    group: "nacos_configured_producer_group"
+    # 示例：Nacos 中配置了不同的超时时间
+    send-message-timeout: 5000
+    # 凭据用环境变量占位符，避免写入 Nacos 明文
+    access-key: "${ROCKETMQ_ACCESS_KEY:}"
+    secret-key: "${ROCKETMQ_SECRET_KEY:}"
+    # ... 其他 rocketmq.producer.* 属性同样可在 Nacos 中配置 ...
 ```
 
-**注意：** `GXNacosRocketMQConfigProperties` 类中并没有显式定义上述所有配置项的字段，`rocketmq.*` 由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定；`@NacosConfigurationProperties` 在本模块依赖树中没有处理器，不承担配置加载。实际可配置的属性以 RocketMQ Spring Boot Starter 官方文档为准。 # 注意：根据 GXLocalRocketMQConfigProperties 和 GXNacosRocketMQConfigProperties 的 @ConfigurationProperties(prefix = "rocketmq")，前缀应为 rocketmq
-  # 是否启用 RocketMQ 功能，默认为 true。如果设置为 false，则不会初始化生产者。
-  enabled: true
-  # RocketMQ NameServer 地址，**必填**。多个地址用分号 (;) 分隔。
-  # 示例: "192.168.1.100:9876;192.168.1.101:9876"
-  name-server: "127.0.0.1:9876"
-  # 生产者组名，**必填**。建议使用应用名或业务模块名作为前缀，保证全局唯一。
-  # 示例: "my_app_order_producer_group"
-  producer-group: "default_producer_group"
-  # 发送消息超时时间（毫秒），默认为 3000 (3秒)。
-  send-message-timeout: 3000
-  # 消息体压缩阈值（字节）。当消息体大小超过此值时，SDK会自动进行压缩。默认为 4096 (4KB)。
-  compress-message-body-threshold: 4096
-  # 同步发送模式下，发送失败时的重试次数。默认为 2 次。
-  # 注意：这不包括第一次发送尝试。总共会尝试 1 + retryTimesWhenSendFailed 次。
-  retry-times-when-send-failed: 2
-  # 异步发送模式下，发送失败时的重试次数。默认为 2 次。
-  retry-times-when-send-async-failed: 2
-  # 是否开启VIP通道，默认为 true。如果 NameServer 版本较低 (如低于 3.5.8)，可能需要设置为 false。
-  # VIP通道允许客户端直接连接到Broker，绕过NameServer进行消息发送，可以提高发送性能。
-  vip-channel-enabled: true
-  # RocketMQ AccessKey，用于ACL (Access Control List) 权限控制。如果 Broker 开启了ACL，则必须配置。
-  access-key: ""
-  # RocketMQ SecretKey，用于ACL权限控制。如果 Broker 开启了ACL，则必须配置。
-  secret-key: ""
-  # 实例名称，默认为 "DEFAULT"
-  instance-name: "DEFAULT"
-  # 客户端回调线程数，默认为CPU核心数
-  client-callback-executor-threads: #不设置为系统默认
-  # 拉取消息的线程数，默认为CPU核心数
-  pull-message-thread-pool-nums: #不设置为系统默认
-  # 单元化模式下，单元名称
-  unit-name: ""
-  # 是否开启了OpenTelemetry Tracing，默认为false
-  open-telemetry-tracing-enabled: false
-```
-
-**注意：** `GXLocalRocketMQConfigProperties` 类中并没有显式定义上述所有配置项的字段，它依赖于 Spring Boot 的 `@ConfigurationProperties` 自动绑定机制。实际可配置的属性以 RocketMQ Spring Boot Starter 官方文档为准，此处列出的是常见配置。
-    # Nacos中配置的NameServer地址，会覆盖本地配置
-    name-server: "your-nacos-managed-nameserver1:9876;your-nacos-managed-nameserver2:9876"
-    # Nacos中配置的生产者组名
-    producer-group: "nacos_configured_producer_group"
-    send-message-timeout: 5000 # 示例：Nacos中配置了不同的超时时间
-    access-key: "nacosConfiguredAccessKey"
-    secret-key: "nacosConfiguredSecretKey"
-    # ... 其他所有在 GXLocalRocketMQConfigProperties 中定义的属性均可在 Nacos 中配置 ...
-    # Nacos特有的配置，用于控制是否自动刷新配置，默认为 true
-    # nacos-auto-refreshed: true # (此配置通常由Spring Cloud Nacos控制，此处仅为说明)
-```
+**注意：** `GXNacosRocketMQConfigProperties` 类中没有显式定义上述字段，`rocketmq.*` 由 `rocketmq-spring-boot-starter` 的 `RocketMQProperties` 完成绑定；`@NacosConfigurationProperties` 在本模块依赖树中没有处理器，不承担配置加载。键名层级见 2.1 的「配置键层级」说明。
 
 **核心逻辑**:
 - 配置值由 Spring `Environment` 绑定，`rocketmq-spring-boot-starter` 负责把 `rocketmq.*` 映射到生产者/消费者属性；配置刷新是否重建 `DefaultMQProducer` 取决于引入的 starter 版本与 refresh scope 配置，本模块不做额外处理。

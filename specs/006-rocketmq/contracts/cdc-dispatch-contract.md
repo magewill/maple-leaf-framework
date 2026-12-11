@@ -10,7 +10,7 @@
 | `maple.framework.cdc.active-status` | 运行期开关 | 回退到旧键 | 调用期（每消息读取一次） |
 | `cdc.active.status` | 旧键，兼容保留 | `disabled` | 低于新键 |
 
-**规则**：新键存在时以新键为准；旧键命中时按 `debug` 输出一次迁移提示（每个上下文只提示一次，避免刷屏）。开关关闭时**必须** `warn`（当前为 `debug`），消息内容不打印，只打印 `bizType`。
+**规则**：新键存在时以新键为准；旧键命中时按 `debug` 输出一次迁移提示（每个上下文只提示一次，避免刷屏）。开关关闭时**必须** `warn`（与 §2 一致），消息内容不打印，只打印 `bizType`。
 
 ## 2. 失败分层契约
 
@@ -31,12 +31,18 @@
 1. 遍历顺序：按 Spring 注入顺序（`@Order` 生效）；结果不得依赖顺序。
 2. 隔离：每个监听器独立 `try-catch`；异常累积，不中断遍历。
 3. 汇总：全部执行完后若存在异常 → 构造 `GXCdcDispatchException`，`failedListenerCount` = 失败监听器数，原始异常逐个 `addSuppressed`。
-4. 事件不可变：分发给监听器的 `GXCdcEvent` 为**只读视图**（无 setter，集合字段不可变）；监听器无法修改后续监听器可见的内容。
+4. 事件不可变：分发给监听器的 `GXCdcEvent` 为**只读快照**（无 setter，集合字段不可写）；监听器无法修改后续监听器可见的内容。需要修改时用 `clone()`（返回可写浅拷贝）或自行深拷贝。
 5. 无重试：模块内部不重试；重试由消费方（业务模块）决定。
 
 ## 4. 事件契约（`GXCdcEvent`）
 
-- `before` / `after` / `source` / `transaction`：不可变 Map（缺失时为**空 Map**，保持现状语义）。
+- `before` / `after` / `source` / `transaction`：**只读快照**（缺失时为**空 Map**，保持现状语义）。返回类型仍是 `Dict`，但全部写入口抛 `UnsupportedOperationException`：
+  - 映射级：`set`/`setIgnoreNull`/`setFields`/`put`/`putAll`/`remove`/`clear`/`replace*`/`replaceAll`/`putIfAbsent`/`compute*`/`merge`/`removeEqual`；
+  - JDK 21 `SequencedMap` 中不经过 `put` 的路径：`putFirst`/`putLast`/`pollFirstEntry`/`pollLastEntry`；
+  - 视图级：`entrySet`/`keySet`/`values`/`sequencedEntrySet`/`sequencedKeySet`/`sequencedValues`/`reversed` 均不可写（含 `entry.setValue`、迭代器 `remove`、`removeIf`）。
+- 嵌套容器递归快照：`Dict` 仍是 `Dict`、`Set` 仍是 `Set`、`Map` 保持迭代顺序、数组转为不可写 `List`（不再共享引用）。**可变的叶子对象（`Date`、自定义 POJO）仍按引用共享**，本契约只保证容器结构不可写。
+- 循环引用或嵌套超过 64 层、节点超过 100000 的载荷抛 `IllegalArgumentException`，由分发器计为 `parseFailure` 并走死信；不得以 `Error` 形式泄漏到消费主路径。
+- `clone()` 返回可写浅拷贝；嵌套值仍是只读快照。
 - `op`：原始 op 字符串；`getOperation()` 返回枚举或 `null`。
 - `tsMs`：字符串，缺失为 `""`。
 - `rawMessage`：原始消息全文，仅用于排障；**不得**写入日志或异常消息。

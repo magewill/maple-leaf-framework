@@ -8,7 +8,7 @@ import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.TypeUtil;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerMetrics;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerTaskContext;
-import cn.maple.core.datasource.aspect.mybatis.support.GXReadOnlyPayloadUtils;
+import cn.maple.core.framework.lang.GXReadOnlyPayloadUtils;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.event.*;
 import cn.maple.core.datasource.service.GXMybatisListenerService;

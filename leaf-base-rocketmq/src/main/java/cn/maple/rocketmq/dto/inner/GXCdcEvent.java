@@ -3,6 +3,7 @@ package cn.maple.rocketmq.dto.inner;
 import cn.hutool.core.convert.Convert;
 import cn.hutool.core.lang.Dict;
 import cn.maple.core.framework.dto.req.GXBaseReqDto;
+import cn.maple.core.framework.lang.GXReadOnlyPayloadUtils;
 import com.google.common.collect.MapDifference;
 import com.google.common.collect.Maps;
 import lombok.EqualsAndHashCode;
@@ -78,16 +79,7 @@ public class GXCdcEvent extends GXBaseReqDto {
     }
 
     private static Dict toDict(@Nullable Object value) {
-        Dict copy = Dict.create();
-        if (value instanceof Dict source) {
-            copy.putAll(source);
-            return copy;
-        }
-        Dict converted = Convert.convert(Dict.class, value);
-        if (converted != null) {
-            copy.putAll(converted);
-        }
-        return copy;
+        return GXReadOnlyPayloadUtils.wrap(Convert.convert(Dict.class, value));
     }
 
     private static @Nullable Object resolveTimestamp(Dict payload) {

@@ -26,6 +26,7 @@ import cn.maple.core.framework.dto.inner.condition.GXExclusionDeletedFieldCondit
 import cn.maple.core.framework.dto.inner.condition.GXIgnoreDataFilterCondition;
 import cn.maple.core.framework.dto.inner.field.GXUpdateNumberField;
 import cn.maple.core.framework.event.GXBaseEvent;
+import cn.maple.core.framework.lang.GXReadOnlyPayloadUtils;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
 import cn.maple.core.framework.util.GXSpringContextUtils;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
@@ -1193,6 +1194,44 @@ class GXMyBatisListenerAspectRegressionTest {
         assertThrows(UnsupportedOperationException.class, () -> sharedEntities.add(Dict.create().set("id", 3L)),
                 "The shared row list must be read-only as well; only the single-listener copy is writable");
         assertEquals("saveBatch", source.getStr("operation"), "Original payload must stay untouched");
+
+        assertRejectsSequencedMutators(sharedPayload, "saveBatch");
+        assertRejectsSequencedViewMutators(sharedPayload, "saveBatch");
+    }
+
+    /**
+     * {@code LinkedHashMap} writes through private links for these entry points, so a snapshot that
+     * only overrides {@code put}/{@code remove} leaves them open (contracts/event-payload.md 载荷可变性).
+     */
+    private static void assertRejectsSequencedMutators(Dict payload, String expectedOperation) {
+        int expectedSize = payload.size();
+        assertThrows(UnsupportedOperationException.class,
+                () -> payload.replaceAll((key, value) -> "hacked"),
+                "replaceAll writes entry values without going through put");
+        assertThrows(UnsupportedOperationException.class, () -> payload.putFirst("first", 1L));
+        assertThrows(UnsupportedOperationException.class, () -> payload.putLast("last", 1L));
+        assertThrows(UnsupportedOperationException.class, payload::pollFirstEntry);
+        assertThrows(UnsupportedOperationException.class, payload::pollLastEntry);
+        assertThrows(UnsupportedOperationException.class, () -> payload.reversed().put("reversed", 1L),
+                "reversed() must expose a read-only view, not the JDK one");
+        assertThrows(UnsupportedOperationException.class, () -> payload.reversed().entrySet().removeIf(e -> true));
+        assertThrows(UnsupportedOperationException.class, () -> payload.compute("operation", (key, value) -> "hacked"));
+        assertThrows(UnsupportedOperationException.class, () -> payload.merge("operation", "hacked", (a, b) -> b));
+        assertThrows(UnsupportedOperationException.class, () -> payload.putIfAbsent("extra", 1L));
+        assertEquals(expectedOperation, payload.getStr("operation"), "Payload must stay unchanged");
+        assertEquals(expectedSize, payload.size(), "No entry may be added or removed");
+    }
+
+    private static void assertRejectsSequencedViewMutators(Dict payload, String expectedOperation) {
+        int expectedSize = payload.size();
+        assertThrows(UnsupportedOperationException.class, () -> payload.sequencedEntrySet().removeFirst());
+        assertThrows(UnsupportedOperationException.class,
+                () -> payload.sequencedEntrySet().getFirst().setValue("hacked"));
+        assertThrows(UnsupportedOperationException.class, () -> payload.sequencedKeySet().removeFirst());
+        assertThrows(UnsupportedOperationException.class, () -> payload.sequencedValues().removeFirst());
+        assertThrows(UnsupportedOperationException.class, () -> payload.reversed().keySet().remove("operation"));
+        assertEquals(expectedOperation, payload.getStr("operation"), "Payload must stay unchanged");
+        assertEquals(expectedSize, payload.size(), "No entry may be added or removed");
     }
 
     @Test
@@ -1202,7 +1241,7 @@ class GXMyBatisListenerAspectRegressionTest {
                 .set(GXMyBatisEventConstant.OPERATION, "batchChange")
                 .set(GXMyBatisEventConstant.ENTITY_DATA, rows)
                 .set(GXMyBatisEventConstant.BATCH_ENTITIES, rows);
-        Dict shared = cn.maple.core.datasource.aspect.mybatis.support.GXReadOnlyPayloadUtils.wrap(source);
+        Dict shared = GXReadOnlyPayloadUtils.wrap(source);
         RecordingBatchChangeListener listener = new RecordingBatchChangeListener();
         Dict param = Dict.create()
                 .set(GXMyBatisEventConstant.LISTENER_CLAZZ, RecordingBatchChangeListener.class)
@@ -1226,6 +1265,35 @@ class GXMyBatisListenerAspectRegressionTest {
         // the read-only contract (contracts/event-payload.md 载荷可变性).
         assertThrows(UnsupportedOperationException.class, () -> listener.received.set("hacked", 1));
         assertThrows(UnsupportedOperationException.class, () -> listener.received.remove("operation"));
+        assertRejectsSequencedMutators(listener.received, "batchChange");
+        assertRejectsSequencedViewMutators(listener.received, "batchChange");
+    }
+
+    @Test
+    void sharedReadOnlyPayloadKeepsNestedTypesReadableForListeners() {
+        Dict nested = Dict.create().set("id", 1L);
+        Set<String> tags = new LinkedHashSet<>(List.of("alpha", "beta"));
+        String[] codes = {"c1", "c2"};
+        Dict source = Dict.create()
+                .set(GXMyBatisEventConstant.OPERATION, "batchChange")
+                .set("nested", nested)
+                .set("tags", tags)
+                .set("codes", codes);
+
+        Dict shared = GXReadOnlyPayloadUtils.wrap(source);
+
+        // A listener reads these values, so wrapping must not turn them into a different type:
+        // dict -> Dict, set -> Set, array -> read-only List.
+        assertInstanceOf(Dict.class, shared.get("nested"), "A nested Dict must stay a Dict");
+        assertEquals(1L, ((Dict) shared.get("nested")).getLong("id"));
+        assertInstanceOf(Set.class, shared.get("tags"), "A Set must stay a Set");
+        assertThrows(UnsupportedOperationException.class, () -> ((Set<Object>) shared.get("tags")).add("gamma"));
+        assertInstanceOf(List.class, shared.get("codes"));
+        assertDoesNotThrow(() -> ((List<?>) shared.get("codes")).get(0));
+
+        // Arrays are copied, so a later mutation of the caller's array cannot reach the snapshot.
+        codes[0] = "mutated";
+        assertEquals("c1", ((List<?>) shared.get("codes")).get(0));
     }
 
     @Test

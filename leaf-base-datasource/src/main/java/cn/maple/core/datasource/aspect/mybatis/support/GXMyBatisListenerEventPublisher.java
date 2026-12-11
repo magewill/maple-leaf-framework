@@ -15,6 +15,7 @@ import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpsertEntityEvent;
 import cn.maple.core.framework.event.GXBaseEvent;
 import cn.maple.core.framework.exception.GXBusinessException;
+import cn.maple.core.framework.lang.GXReadOnlyPayloadUtils;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;

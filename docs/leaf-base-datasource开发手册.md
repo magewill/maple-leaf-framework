@@ -708,7 +708,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 **内部类型说明（4.3.0）**
 
 - `GXMyBatisListenerAnnotationUtils` 只对外暴露 `findTypeDeclaration` / `findMethodDeclaration`；本版本未发布过 `findTypeAnnotation` / `findMethodAnnotation`，无需迁移。
-- 载荷支撑类型统一为 `...PayloadUtils`（`GXMyBatisListenerPayloadUtils`、`GXReadOnlyPayloadUtils`），属模块内部工具类。
+- 载荷支撑类型统一为 `...PayloadUtils`（`GXMyBatisListenerPayloadUtils` 属本模块内部工具类；只读快照 `GXReadOnlyPayloadUtils` 已上移到 `leaf-base-framework` 的 `cn.maple.core.framework.lang`，由 datasource 与 rocketmq 两个模块共用）。
 
 **集成验证（可选）**
 

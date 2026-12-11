@@ -30,7 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>需要环境变量 {@code ROCKETMQ_NAME_SERVER}、{@code NACOS_PASSWORD}、
  * {@code NACOS_NAMESPACE}；可选 {@code NACOS_SERVER_ADDR}（默认 {@code 127.0.0.1:8848}）、
  * {@code NACOS_USERNAME}（默认 {@code nacos}）、{@code NACOS_GROUP}（默认 {@code LEAF_IT}）。
- * 任一必填变量缺失时整类跳过。</p>
+ * 任一必填变量缺失时整类跳过。Nacos 侧的 {@code rocket-mq.yml} 中 ACL 凭据以
+ * {@code ${ROCKETMQ_ACCESS_KEY:}} / {@code ${ROCKETMQ_SECRET_KEY:}} 占位符引用，凭据不落库。</p>
  */
 @Tag("integration")
 @EnabledIfEnvironmentVariable(named = "ROCKETMQ_NAME_SERVER", matches = ".+")
