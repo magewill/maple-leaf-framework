@@ -19,6 +19,9 @@ spring:
     import: # 需要在项目启动时读取的配置文件
       - optional:nacos:application-${spring.application.name}.yml
       - optional:nacos:redisson.yml
+      - optional:nacos:redisson-cache-config.yml   # Spring Cache 缓存名 TTL/容量，缺失时退化为永不过期
+      - optional:nacos:redisson-mq.yml             # 开启 maple.framework.mq.redisson.enable 时必需，缺失会导致启动失败
+      - optional:nacos:redisson-stream-mq.yml      # 开启 maple.framework.mq.stream.redisson.enable 时按需
       - optional:nacos:datasource.yml
       - optional:nacos:elasticsearch.yml
       - optional:nacos:rocket-mq.yml

@@ -63,3 +63,14 @@
 ```powershell
 mvn -pl leaf-base-redisson -am test
 ```
+
+local 配置模式验证（`leaf-base-nacos` 降为 optional，并从测试类路径移除 `nacos-client`）：
+
+```powershell
+mvn -pl leaf-base-redisson -Plocal-config-mode test
+```
+
+只允许单模块构建。**不要**把 `-Plocal-config-mode` 与 `-am` 或根 reactor 构建组合：
+optional 会切断 `leaf-base-nacos` 到 `leaf-base-datasource`、`leaf-base-seata` 等模块的传递依赖，
+那些模块编译期直接使用 Nacos 类型，`clean compile` 会失败（实测已确认）。不支持在该 profile 下运行
+`GXRedissonNacosModeRealServiceTest`（类路径已无 Nacos 类型，surefire 已排除）。

@@ -101,7 +101,15 @@ public class GXRedissonCacheServiceImpl implements GXRedissonCacheService {
             return false;
         }
         long refreshThresholdMillis = TimeUnit.SECONDS.toMillis(refreshThreshold);
-        if (ttlMillis == -1L || ttlMillis > refreshThresholdMillis) {
+        if (ttlMillis == -1L) {
+            // CONTRACT (locked by RedissonUtilityRegressionTest#updateCacheExpiredTimeKeepsExistingNoExpiryEntry):
+            // an entry without expiry is reported as success but left untouched. Log it, because the
+            // return value alone reads like "expiry refreshed".
+            log.warn("Cache entry has no expiry, refresh skipped, bucketName={}, keyName={}, requestedExpiredSeconds={}",
+                    bucketName, keyName, expired);
+            return true;
+        }
+        if (ttlMillis > refreshThresholdMillis) {
             return true;
         }
         return mapCache.expireEntry(keyName, Duration.ofSeconds(expired), Duration.ZERO);
@@ -170,6 +178,11 @@ public class GXRedissonCacheServiceImpl implements GXRedissonCacheService {
      * The {@code count} argument is the Redisson SCAN batch size, not a result
      * limit. Callers should avoid this method for very large buckets on hot
      * paths because it materializes all matched keys and values in memory.
+     * <p>
+     * CONTRACT (locked by {@code RedissonUtilityRegressionTest
+     * #getBucketAllDataUsesCountAsScanBatchSizeWithoutTruncatingResults}): a small
+     * {@code count} must NOT truncate the returned map. Changing this to a result
+     * limit is a behavioral change and requires a migration note.
      */
     @Override
     public Map<Object, Object> getBucketAllData(String bucketName, int count, String pattern) {

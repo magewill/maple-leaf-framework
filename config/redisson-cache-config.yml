@@ -1,14 +1,13 @@
 redisson:
   config:
+    # 每个缓存名必须单独列出。RedissonSpringCacheManager 按名字精确查找配置，
+    # 未列出的缓存会退化为 ttl=0/maxIdleTime=0/maxSize=0（永不过期、无上限），
+    # 不存在 __DEFAULT__ 之类的兜底项。
     testMap:
       ttl: 100000
       maxIdleTime: 1000
       maxSize: 10000
     brtCache:
-      ttl: 600000
-      maxIdleTime: 1000
-      maxSize: 1000
-    __DEFAULT__:
       ttl: 600000
       maxIdleTime: 1000
       maxSize: 1000

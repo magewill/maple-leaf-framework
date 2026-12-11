@@ -118,6 +118,23 @@ public final class GXRedissonMQUtils {
         }
     }
 
+    /**
+     * Remove listeners from a reliable topic.
+     * <p>
+     * KNOWN UPSTREAM BEHAVIOR (Redisson 4.8.0): {@code RReliableTopic#removeListener} removes the
+     * last listener of a topic and then destroys the consumer group. A poll that has already
+     * finished reading races with that destroy: its state-update script runs after {@code xinfo
+     * groups} becomes empty, computes a bogus {@code score}, and {@code XRANGE} is rejected with
+     * {@code ERR Invalid stream ID specified as stream command argument}. Redisson reports this as
+     * {@code Unable to update subscriber status} from the {@code updateFuture} callback, so it
+     * never reaches this stack and cannot be caught here.
+     * <p>
+     * Do NOT treat that message as unconditionally harmless. The same wording is emitted for any
+     * failure of that state-update call, including real Redis/ACL failures; in those cases the
+     * subscriber stops polling and silently stops consuming. Before ignoring it, correlate the
+     * topic name and timestamp with a {@code Removed last local listener} WARN from this method,
+     * and verify the topic still has subscribers.
+     */
     public static void unsubscribe(String topicName, String... listenerIds) {
         validateTopicName(topicName);
         if (listenerIds == null || listenerIds.length == 0) {
@@ -135,13 +152,32 @@ public final class GXRedissonMQUtils {
 
         try {
             getReliableTopic(topicName).removeListener(idList.toArray(String[]::new));
-            LISTENER_REGISTRATION_CACHE.entrySet().removeIf(entry ->
-                    topicName.equals(entry.getValue().topicName()) && idList.contains(entry.getValue().listenerId()));
+            removeLocalRegistrations(topicName, idList);
             LOGGER.info("Unsubscribed topic [{}], listenerIds={}", topicName, idList);
+            if (getLocalListenersByTopic(topicName).isEmpty()) {
+                // Anchor log: correlate this WARN with a possible "Unable to update subscriber status"
+                // ERROR that Redisson emits within seconds; see the method Javadoc.
+                LOGGER.warn("Removed last local listener of topic [{}], listenerIds={}. "
+                        + "Redisson may log one 'Unable to update subscriber status' ERROR shortly after; "
+                        + "only ignore it when it correlates with this line.", topicName, idList);
+            }
         } catch (Exception e) {
-            LOGGER.error("Failed to unsubscribe topic [{}], listenerIds={}", topicName, idList, e);
+            // The registration is intentionally KEPT here (see
+            // RedissonUtilityRegressionTest#mqPostProcessorRetainsRegistrationWhenUnsubscribeFails):
+            // it preserves the ability to retry the unsubscribe. The consequence is that a later
+            // subscribe() on the same topic/messageType short-circuits on computeIfAbsent and returns
+            // the stale listenerId. Callers that see "subscribed but no delivery" after a failed
+            // unsubscribe must call clearTopicCache(topic) to reset the registration.
+            LOGGER.error("Failed to unsubscribe topic [{}], listenerIds={}. Registration kept for retry; "
+                    + "call clearTopicCache to reset it if the subscription must be recreated.",
+                    topicName, idList, e);
             throw new GXBusinessException("Failed to unsubscribe topic: " + e.getMessage(), e);
         }
+    }
+
+    private static void removeLocalRegistrations(String topicName, List<String> idList) {
+        LISTENER_REGISTRATION_CACHE.entrySet().removeIf(entry ->
+                topicName.equals(entry.getValue().topicName()) && idList.contains(entry.getValue().listenerId()));
     }
 
     /**
@@ -160,8 +196,11 @@ public final class GXRedissonMQUtils {
     }
 
     /**
-     * Redisson 4.3.1 exposes listener removal here. This method is kept as a
-     * compatibility alias for callers that used the old name.
+     * Compatibility alias for callers that used this module's previous method name.
+     * <p>
+     * Redisson itself never exposed a public {@code removeSubscriber} on {@code RReliableTopic}
+     * (only {@code removeListener}/{@code removeAllListeners}), so this is not mirroring an upstream
+     * API change; it only preserves the old local name. Prefer {@link #unsubscribe(String, String...)}.
      */
     public static void removeSubscriber(String topicName, String... listenerIds) {
         unsubscribe(topicName, listenerIds);

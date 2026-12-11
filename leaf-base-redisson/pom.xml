@@ -13,6 +13,10 @@
 
     <properties>
         <redisson.version>4.8.0</redisson.version>
+        <!-- 默认必须可传递：leaf-base-datasource、leaf-base-seata 等模块只在 POM 中声明本模块，
+             却在编译期直接使用 com.alibaba.nacos.* 类型，靠的就是这里的传递依赖。
+             仅 local-config-mode profile 会置为 true，且该 profile 不能与 -am 组合。 -->
+        <leaf.nacos.optional>false</leaf.nacos.optional>
     </properties>
 
     <dependencies>
@@ -25,6 +29,7 @@
             <groupId>cn.maple.framework</groupId>
             <artifactId>leaf-base-nacos</artifactId>
             <version>${project.parent.version}</version>
+            <optional>${leaf.nacos.optional}</optional>
         </dependency>
         <dependency>
             <groupId>org.redisson</groupId>
@@ -71,4 +76,43 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!--
+          local 配置模式验证：GXLocal*Properties 的 @ConditionalOnMissingClass 需要类路径上不存在
+          Nacos 注解，而本模块编译期又依赖 leaf-base-nacos。该 profile 把 nacos 依赖降为 optional
+          并从测试类路径移除 nacos-client。
+
+          仅限单模块构建：
+            mvn -o -pl leaf-base-redisson -Plocal-config-mode test
+          勿与 -am 或根 reactor 构建组合：optional 会切断 leaf-base-nacos 向
+          leaf-base-datasource 等模块的传递，那些模块编译期直接使用 Nacos 类型，会编译失败。
+          默认构建（不带该 profile）不受影响。
+        -->
+        <profile>
+            <id>local-config-mode</id>
+            <properties>
+                <leaf.nacos.optional>true</leaf.nacos.optional>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.5.4</version>
+                        <configuration>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>com.alibaba.nacos:nacos-client</classpathDependencyExclude>
+                                <classpathDependencyExclude>cn.maple.framework:leaf-base-nacos</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                            <!-- 该 profile 下 nacos-client 不在类路径，Nacos 模式用例无法加载，直接排除 -->
+                            <excludes>
+                                <exclude>**/GXRedissonNacosModeRealServiceTest.class</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 @EqualsAndHashCode(callSuper = true)
 @ConditionalOnMissingClass({"com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties"})
-@PropertySource(value = {"classpath:/${spring.profiles.active}/redisson-cache-config.yml"}, factory = GXYamlPropertySourceFactory.class, encoding = "utf-8", ignoreResourceNotFound = true)
+@PropertySource(value = {"classpath:/${spring.profiles.active:dev}/redisson-cache-config.yml"}, factory = GXYamlPropertySourceFactory.class, encoding = "utf-8", ignoreResourceNotFound = true)
 @ConfigurationProperties(prefix = "redisson")
 public class GXLocalRedissonCacheManagerProperties extends GXRedissonCacheManagerProperties {
     public GXLocalRedissonCacheManagerProperties() {
