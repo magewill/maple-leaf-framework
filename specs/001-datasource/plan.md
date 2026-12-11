@@ -208,9 +208,9 @@ updateById/1 param=Collection     -> matches=false
 
 | 编号 | 决策 | 依据 |
 | --- | --- | --- |
-| D1 | 新增独立切面 `GXMyBatisPlusInsertOrUpdateAspect`，切点 `target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(boolean insertOrUpdate(Object))` | 与既有 6 个切面同构：一个写语义一个切面，禁止在既有切面里堆叠 upsert 分支（AGENTS.md 原则 2） |
+| D1 | 新增独立切面 `GXMyBatisPlusUpsertEntityAspect`，切点 `target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(* com.baomidou.mybatisplus.core.mapper.BaseMapper.insertOrUpdate(Object))` | 与既有 6 个切面同构：一个写语义一个切面，禁止在既有切面里堆叠 upsert 分支（AGENTS.md 原则 2）；限定声明类型避免用户同名方法误匹配 |
 | D2 | 复用 `GXMyBatisListenerAspectSupport.publishIfDeclared(...)` 与 `isSuccessfulResult(...)` | 生效判定、空声明短路、载荷构建失败隔离、计数均已在支撑类中统一（AGENTS.md 关键行为 9），不得复制 |
-| D3 | 载荷仅 `operation=insertOrUpdate` + `entityData` | FR-023：不判定插入/更新；`Convert.convert(Dict.class, args[0])` 与 `SaveEntityAspect` 同一口径 |
+| D3 | 载荷为扁平实体快照，不含 `operation` / `entityData` 包装与动作标记 | FR-023：不判定插入/更新；`Convert.convert(Dict.class, args[0])` 与 `SaveEntityAspect` 同一口径，写方法名只进事件 `param.operationId` |
 | D4 | 新增 `GXMyBatisModelUpsertEntityEvent` 事件类，追加 `SYNC_UPSERT_ENTITY` / `ASYNC_UPSERT_ENTITY` 枚举 | FR-022：不复用 save/update 事件，避免监听方误判动作 |
 | D5 | `createEvent` 的 `switch` 增加 upsert 分支，走 `GXMyBatisModelUpsertEntityEvent`（非 snapshot 子类，因单条载荷由 `GXBaseEvent` 正常快照） | 既有 `switch` 已按命名枚举全覆盖，新增分支由编译器强制补全 |
 | D6 | `GXMybatisListenerService` 追加 `default void upsertEntityListener(T data) {}`，**空实现、不委托** | FR-024：委托会让监听方把 upsert 误当 save 或 update |
@@ -226,17 +226,17 @@ updateById/1 param=Collection     -> matches=false
 | `enums/GXModelEventNamingEnums.java` | 追加 2 个枚举值 | `("sync_upsert_entity", "syncUpsertEntity", "同步单条upsert")`、`("async_upsert_entity", "asyncUpsertEntity", "异步单条upsert")`；位置紧跟 `SYNC_UPDATE_ENTITY` / `ASYNC_UPDATE_ENTITY` 之后，保持同步/异步成对 |
 | `event/GXMyBatisModelUpsertEntityEvent.java` | 新增 | 与 `GXMyBatisModelSaveEntityEvent` 同构：4 个构造器，继承 `GXBaseEvent<M extends Dict>` |
 | `service/GXMybatisListenerService.java` | 追加 1 个 `default` 方法 | `upsertEntityListener(T data)`，空实现；不得委托 |
-| `listener/GXMyBatisBaseListener.java` | 追加 `listenerUpsertEntity(...)` | 复用 `dispatch("upsertEntity", ...)` 与 `convertEntityPayload(...)`；`entityData` 位于 `GXMyBatisEventConstant.ENTITY_DATA` |
+| `listener/GXMyBatisBaseListener.java` | 追加 `listenerUpsertEntity(...)` | 复用 `dispatch("upsertEntity", ...)` 与 `convertEntityPayload(...)`；`source` 即实体快照，无 `entityData` 包装层 |
 | `listener/GXMyBatisSyncListener.java` | 追加 1 个 `@EventListener` | 条件：`SYNC_UPSERT_ENTITY.getEventType().equals(#root.event.eventType)` |
 | `listener/GXMyBatisAsyncListener.java` | 追加 1 个 `@EventListener` | 条件同上，取 `ASYNC_UPSERT_ENTITY` |
-| `aspect/mybatis/GXMyBatisPlusInsertOrUpdateAspect.java` | 新增 | `@Around` + `isSuccessfulResult(proceed)` + `publishIfDeclared(...)`；`handlePointArgs` 返回 `Dict.create().set(OPERATION, "insertOrUpdate").set(ENTITY_DATA, Convert.convert(Dict.class, args[0]))` |
+| `aspect/mybatis/GXMyBatisPlusUpsertEntityAspect.java` | 新增 | `@Around` + `isSuccessfulResult(proceed)` + `publishIfDeclared(...)`；`handlePointArgs` 返回 `Convert.convert(Dict.class, args[0])` 的扁平实体快照 |
 | `aspect/mybatis/support/GXMyBatisListenerEventPublisher.java` | `createEvent` 增加 2 个 `case` | `SYNC_UPSERT_ENTITY, ASYNC_UPSERT_ENTITY -> new GXMyBatisModelUpsertEntityEvent<>(...)` |
 
 ### 3.2 测试
 
 | 文件 | 变更 |
 | --- | --- |
-| `GXMyBatisListenerAspectRegressionTest.java` | 新增：切点匹配 `GXBaseMapper.insertOrUpdate(Object)`；返回 `true` 投递一次且事件类型为 `sync_upsert_entity`；返回 `false` 不投递；载荷键为 `operation`+`entityData` 且无插入/更新标记；新增用例断言 `upsertEntityListener` 未被 `saveEntityListener`/`updateEntityListener` 顶替 |
+| `GXMyBatisListenerAspectRegressionTest.java` | 新增：切点匹配 `GXBaseMapper.insertOrUpdate(Object)`；返回 `true` 投递一次且事件类型为 `sync_upsert_entity`；返回 `false` 不投递；载荷为实体字段快照（精确键集合），不含 `operation` / `entityData` 与插入/更新标记；新增用例断言 `upsertEntityListener` 未被 `saveEntityListener`/`updateEntityListener` 顶替 |
 | `GXMyBatisListenerIsolationTest.java` | 新增：upsert 回调异常仍按既有隔离语义处理（默认隔离并计数，`propagate-exception=true` 时同步传播） |
 | `MyBatisListenerIT.java` | **替换** `singleUpsertHelpersBypassTheListenerChain`：改为断言 `insertOrUpdate` 产生 1 次 upsert 回调、`saveOrUpdate` 同样 1 次、且 `UserChangeRecorder.SAVE_EVENTS`/`UPDATE_EVENTS` 均为空 |
 | `it/listener/UserChangeRecorder.java` | 追加 `UPSERT_EVENTS` 列表与 `upsertEntityListener` 重写（用于真实库断言） |
@@ -259,7 +259,7 @@ updateById/1 param=Collection     -> matches=false
 | R2-a：切点可能误拦官方批量重载 | 已实测：`insertOrUpdate(Object)` 匹配，`insertOrUpdate(Collection)`、`insertOrUpdate(Collection,int)`、`insertOrUpdate(Collection,int,BiPredicate)`、`insert(Collection)`、`updateById(Collection)`、`updateById(Object)` 全部 **不匹配** |
 | R3：真实库中 `insertOrUpdate` 内部调用的 `selectById` 触发行数虽为 1，但整体返回 `true` | IT 断言：新行插入返回 `true` 且投递 1 次；已有行更新返回 `true` 且仍只投递 1 次（不重复） |
 | R4：`IService.saveOrUpdate` 与 `BaseMapper.insertOrUpdate` 在同一调用链中被拦截两次 | 实测 `saveOrUpdate` 只委托 `getBaseMapper().insertOrUpdate(entity)`，外层只有一次 `insertOrUpdate` 拦截；IT 断言投递次数为 1 |
-| R5：`entityData` 与既有 save 事件字段口径不一致 | 复用 `Convert.convert(Dict.class, args[0])`，与 `GXMyBatisPlusSaveEntityAspect#handlePointArgs` 完全一致 |
+| R5：upsert 载荷与既有 save 事件字段口径不一致 | 复用 `Convert.convert(Dict.class, args[0])`，与 `GXMyBatisPlusSaveEntityAspect#handlePointArgs` 完全一致；真实库 IT 已断言载荷为扁平实体快照 |
 
 ## 5. 分阶段实施
 
@@ -281,6 +281,6 @@ updateById/1 param=Collection     -> matches=false
 | IV | 未新增配置键；沿用 `maple.framework.enable.mybatis-listener*` 与 `maple.framework.mybatis.listener.*` → PASS |
 | V | 新增类置于既有 `aspect/mybatis`、`event` 包，包级空值策略随既有 `package-info.java`；载荷仍由 `GXBaseEvent` 快照 → PASS |
 | VI | 每个新行为配可反向失效的断言；IT 覆盖真实执行路径（非 wrapper 层）→ PASS |
-| VII | 命名为 `GXMyBatisPlusInsertOrUpdateAspect`、`GXMyBatisModelUpsertEntityEvent`，与既有 `GX<能力><角色>` 一致 → PASS |
+| VII | 命名为 `GXMyBatisPlusUpsertEntityAspect`、`GXMyBatisModelUpsertEntityEvent`，与既有 `GX<能力><角色>` 一致 → PASS |
 
 **无违反项，无需 Complexity Tracking 追加。**

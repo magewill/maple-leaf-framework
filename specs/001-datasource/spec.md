@@ -26,7 +26,7 @@
 4. **Given** 数据访问接口从父接口继承了监听声明，**When** 执行继承来的方法，**Then** 仍能命中该声明，且不因接口层级而重复投递。
 5. **Given** 更新或删除的筛选条件可被无损还原，**When** 回调触发，**Then** 监听方能读到条件字段与取值；**Given** 条件含 `OR`、子查询、函数或原始条件导致无法无损还原，**Then** 必须附带原始条件文本，且不得伪造或错位填充字段值。
 6. **Given** 该写操作没有任何监听声明，**When** 执行，**Then** 不构造事件、不产生可测量的额外开销。
-7. **Given** 通过 `insertOrUpdate` 执行单条 upsert 并返回成功，**When** 调用返回，**Then** 投递恰好一次 upsert 回调，载荷含实体快照与 `operation=insertOrUpdate`，且不附带插入或更新的判定标记；**Given** 返回失败，**Then** 不投递任何回调。
+7. **Given** 通过 `insertOrUpdate` 执行单条 upsert 并返回成功，**When** 调用返回，**Then** 投递恰好一次 upsert 回调，载荷为实体快照且不附带 `operation` 键或插入/更新的判定标记（写方法名只记录在事件元数据 `param.operationId`）；**Given** 返回失败，**Then** 不投递任何回调。
 8. **Given** 监听器只实现了保存或更新回调而未重写 upsert 回调，**When** 发生单条 upsert，**Then** 该监听器不被调用（默认空实现不委托），且既有实现无需改动即可编译。
 
 ---
