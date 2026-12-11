@@ -1,86 +1,96 @@
 #!/usr/bin/env bash
-# Setup implementation plan for a feature.
-#
-# Creates the feature plan from the configured template.
 
-set -euo pipefail
+set -e
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=common.sh
-. "$SCRIPT_DIR/common.sh"
+# Parse command line arguments
+JSON_MODE=false
 
-JSON=0
-declare -a remaining=()
-
-while (($# > 0)); do
-  case "$1" in
-    --json | -Json) JSON=1 ;;
-    -h | --help | -Help)
-      printf 'Usage: ./setup-plan.sh [--json] [--help]\n'
-      printf '  --json     Output results in JSON format\n'
-      printf '  --help     Show this help message\n'
-      exit 0
-      ;;
-    *)
-      remaining+=("$1")
-      ;;
-  esac
-  shift
+for arg in "$@"; do
+    case "$arg" in
+        --json)
+            JSON_MODE=true
+            ;;
+        --help|-h)
+            echo "Usage: $0 [--json]"
+            echo "  --json    Output results in JSON format"
+            echo "  --help    Show this help message"
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown option '$arg'" >&2
+            exit 1
+            ;;
+    esac
 done
 
-if ((${#remaining[@]} > 0)); then
-  printf "ERROR: Unknown option '%s'\n" "${remaining[0]}" >&2
-  exit 1
-fi
+# Get script directory and load common functions
+SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
 
-if ! paths="$(get_feature_paths --null)"; then
-  printf 'ERROR: Failed to resolve feature paths\n' >&2
-  exit 1
-fi
-eval "$paths"
+# Get all paths and variables from common functions
+_paths_output=$(get_feature_paths) || { echo "ERROR: Failed to resolve feature paths" >&2; exit 1; }
+eval "$_paths_output"
+unset _paths_output
 
+# Ensure the feature directory exists
 mkdir -p "$FEATURE_DIR"
 
+# Copy plan template if plan doesn't already exist
 if [[ -f "$IMPL_PLAN" ]]; then
-  if [[ "$JSON" == "1" ]]; then
-    printf 'Plan already exists at %s, skipping template copy\n' "$IMPL_PLAN" >&2
-  else
-    printf 'Plan already exists at %s, skipping template copy\n' "$IMPL_PLAN"
-  fi
-else
-  content=''
-  if capture_into content resolve_template_content 'plan-template' "$REPO_ROOT"; then
-    if [[ -z "$content" ]]; then
-      printf 'ERROR: Plan template is empty; no new plan.md was created.\n' >&2
-      printf 'Restore a valid plan template and rerun plan setup.\n' >&2
-      exit 1
-    fi
-    # Fill the literal [DATE] placeholder with today's local date.
-    today="$(date +%Y-%m-%d)"
-    content="${content//\[DATE\]/$today}"
-    printf '%s' "$content" > "$IMPL_PLAN"
-    if [[ "$JSON" == "1" ]]; then
-      printf 'Copied plan template to %s\n' "$IMPL_PLAN" >&2
+    if $JSON_MODE; then
+        echo "Plan already exists at $IMPL_PLAN, skipping template copy" >&2
     else
-      printf 'Copied plan template to %s\n' "$IMPL_PLAN"
+        echo "Plan already exists at $IMPL_PLAN, skipping template copy"
     fi
-  else
-    printf 'ERROR: Plan template not found; no new plan.md was created.\n' >&2
-    printf 'Restore a valid plan template and rerun plan setup.\n' >&2
-    exit 1
-  fi
+else
+    template_file=$(mktemp)
+    trap 'rm -f "$template_file"' EXIT
+    if resolve_template_content "plan-template" "$REPO_ROOT" > "$template_file"; then
+        if [[ ! -s "$template_file" ]]; then
+            echo "ERROR: Plan template is empty; no new plan.md was created." >&2
+            echo "Restore a valid plan template and rerun plan setup." >&2
+            exit 1
+        fi
+        # Fill the literal [DATE] placeholder with today's local date (#4335).
+        # The sentinel keeps trailing newlines; parameter expansion keeps the
+        # template text literal and the escaped brackets match only the token.
+        plan_content=$(cat "$template_file"; status=$?; printf x; exit "$status")
+        plan_content=${plan_content%x}
+        plan_today=$(date +%Y-%m-%d)
+        plan_content=${plan_content//\[DATE\]/$plan_today}
+        printf '%s' "$plan_content" > "$IMPL_PLAN"
+        if $JSON_MODE; then
+            echo "Copied plan template to $IMPL_PLAN" >&2
+        else
+            echo "Copied plan template to $IMPL_PLAN"
+        fi
+    else
+        resolve_status=$?
+        if [ "$resolve_status" -ne 1 ]; then
+            exit "$resolve_status"
+        fi
+        echo "ERROR: Plan template not found; no new plan.md was created." >&2
+        echo "Restore a valid plan template and rerun plan setup." >&2
+        exit 1
+    fi
 fi
 
-if [[ "$JSON" == "1" ]]; then
-  printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","FEATURE_DIR":"%s","BRANCH":"%s"}' \
-    "$(json_escape_string "$FEATURE_SPEC")" \
-    "$(json_escape_string "$IMPL_PLAN")" \
-    "$(json_escape_string "$FEATURE_DIR")" \
-    "$(json_escape_string "$CURRENT_BRANCH")" | to_ascii_json
-  printf '\n'
+# Output results
+if $JSON_MODE; then
+    if has_jq; then
+        jq -cn \
+            --arg feature_spec "$FEATURE_SPEC" \
+            --arg impl_plan "$IMPL_PLAN" \
+            --arg feature_dir "$FEATURE_DIR" \
+            --arg branch "$CURRENT_BRANCH" \
+            '{FEATURE_SPEC:$feature_spec,IMPL_PLAN:$impl_plan,FEATURE_DIR:$feature_dir,BRANCH:$branch}'
+    else
+        printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","FEATURE_DIR":"%s","BRANCH":"%s"}\n' \
+            "$(json_escape "$FEATURE_SPEC")" "$(json_escape "$IMPL_PLAN")" "$(json_escape "$FEATURE_DIR")" "$(json_escape "$CURRENT_BRANCH")"
+    fi
 else
-  printf 'FEATURE_SPEC: %s\n' "$FEATURE_SPEC"
-  printf 'IMPL_PLAN: %s\n' "$IMPL_PLAN"
-  printf 'FEATURE_DIR: %s\n' "$FEATURE_DIR"
-  printf 'BRANCH: %s\n' "$CURRENT_BRANCH"
+    echo "FEATURE_SPEC: $FEATURE_SPEC"
+    echo "IMPL_PLAN: $IMPL_PLAN"
+    echo "FEATURE_DIR: $FEATURE_DIR"
+    echo "BRANCH: $CURRENT_BRANCH"
 fi

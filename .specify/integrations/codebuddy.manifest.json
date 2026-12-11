@@ -1,16 +1,16 @@
 {
   "integration": "codebuddy",
   "version": "1.5.0",
-  "installed_at": "2026-12-10T00:28:01.909783+00:00",
+  "installed_at": "2026-12-11T10:17:25.972687+00:00",
   "files": {
-    ".codebuddy/commands/speckit.analyze.md": "17626bde353393dcedbce8daee441102705e94a6fccbc83fc961fc1f5e6815ee",
-    ".codebuddy/commands/speckit.clarify.md": "d4f0d5f326e95953cad5febad246c37365e5597384c4d81654e133db70728fbb",
-    ".codebuddy/commands/speckit.constitution.md": "c172c743a9acb14362406ed397054af2d29187ab62bc61a836ef2d26d0eec00d",
-    ".codebuddy/commands/speckit.implement.md": "2a78422193cf7f364651afde41badc46a3c555efae7c894ffce5b23743b0a6ff",
-    ".codebuddy/commands/speckit.converge.md": "df4c6397e09530180593e00750ed40a4f889fc911d184df656c2ca9a01500934",
-    ".codebuddy/commands/speckit.plan.md": "e1c843928eac1aa842d0f157de321ccd5bc2359858514b9b648bfe6db15d7a5f",
-    ".codebuddy/commands/speckit.checklist.md": "1b6a8c2d6893ae80e7b7b7aed7d7805e6d895d7c6aa36b13b3db65a7d05c0ad5",
-    ".codebuddy/commands/speckit.specify.md": "61591ee91d4f9008deb501aa33c160b8710688f73db165d6f3712210fb07fdcb",
-    ".codebuddy/commands/speckit.tasks.md": "9e347e43b4e4560a620077187e214931d9962849993a41251325013f163eae07"
+    ".codebuddy/commands/speckit.analyze.md": "345de2a9ab158aa30dcdaa011e7b4e1928724db8b0ecc4f4f986b81462608b29",
+    ".codebuddy/commands/speckit.clarify.md": "dd11eb5b9759f7d3cd18c9d7f23a0ae2fe7973fc6ca2486dbfaf53a5569224b1",
+    ".codebuddy/commands/speckit.constitution.md": "9a7e9296f0878cdf4ed011b0de74cfb3656938680b64e43e808553fdfd054efc",
+    ".codebuddy/commands/speckit.implement.md": "e036ce63702db93e656e1c91ee6c02a8dc3d4a4f8624f8ba4adc69027fe68983",
+    ".codebuddy/commands/speckit.converge.md": "3cb55244c9dc5b9bf52ee3127ba177c52cabd5e5e5197e1312497b3eaeb8b9a4",
+    ".codebuddy/commands/speckit.plan.md": "3be8b011db9c6bb1cc77037f7d90756a6dbcbda1995cda2192818385732b27ff",
+    ".codebuddy/commands/speckit.checklist.md": "fa04fcb431f21456e8d3710d1ce462b38f07cdbf17fc1ffda741c551c975a299",
+    ".codebuddy/commands/speckit.specify.md": "f187308807970a6da6df55c4ac6a5be992c14059e607eda950ffde1bd17531dd",
+    ".codebuddy/commands/speckit.tasks.md": "1bdd6bf7cdc130661cd63745411512744905a13a0f19c71ba7fcde020cf0bc33"
   }
 }

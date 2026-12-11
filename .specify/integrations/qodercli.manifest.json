@@ -1,16 +1,16 @@
 {
   "integration": "qodercli",
   "version": "1.5.0",
-  "installed_at": "2026-12-10T00:28:14.586647+00:00",
+  "installed_at": "2026-12-11T10:17:16.320022+00:00",
   "files": {
-    ".qoder/skills/speckit-analyze/SKILL.md": "95f8c8abd5aa96dea72ee664fb6f0871fc4186e6950e4a107d9f03daf6d25a93",
-    ".qoder/skills/speckit-clarify/SKILL.md": "7055ab4defbdda883378f83eab4cbbcfe509f2ee435080ffde0cbf4364bd3252",
-    ".qoder/skills/speckit-constitution/SKILL.md": "445e123aa3156572e30a06cb815ef5a0f220457c88de588715bcfbee969ba81c",
-    ".qoder/skills/speckit-implement/SKILL.md": "830287123976abe9eeb51927662367db3e2307fb96a40290e389d7228fa550c8",
-    ".qoder/skills/speckit-converge/SKILL.md": "d0562967c49eb7adc912eab891838642fc17a7c7cb11833290477a493788d62c",
-    ".qoder/skills/speckit-plan/SKILL.md": "0b036bb5b919e4942e6ef82986f1a8eafd2ca1acafd26d5975afcf03fc01e1c3",
-    ".qoder/skills/speckit-checklist/SKILL.md": "8621dcfbf35cbc9158cd4c42342264f3d1d5b993138f05cd00a194d975b0bd54",
-    ".qoder/skills/speckit-specify/SKILL.md": "86c20a6140ce5e35e7a294989dccb50e238704731012d4d0761ca21fc3110ec7",
-    ".qoder/skills/speckit-tasks/SKILL.md": "fe9d0a52db4e5a4fa2b9170816f5474c59dfb66d801567a53d0cd624a63682e0"
+    ".qoder/skills/speckit-analyze/SKILL.md": "346458f32c53ae6eb70a180234d9fe17d04be30b3bbb5857b393f08c8b84e3f2",
+    ".qoder/skills/speckit-clarify/SKILL.md": "648c30630cbc9dca2e460dbff088a5ab5e7d3129e62d78023716200ca6188049",
+    ".qoder/skills/speckit-constitution/SKILL.md": "286efb796a7eef620e34a3fbd32dbbd19cf720b5dcb7a3b4ae2503156bdcf4eb",
+    ".qoder/skills/speckit-implement/SKILL.md": "3b9bcfc2364e64d8f7e90765198b9db9dbc97408e80d7be1ceaecd71453cefd0",
+    ".qoder/skills/speckit-converge/SKILL.md": "70ec6d8a1c73cbc8adecc48442ebaee2654b00d81f066a7b1682d80e8fcedcfa",
+    ".qoder/skills/speckit-plan/SKILL.md": "72caadb3f9e1c83c3ac09a7bb1e5ed3c069d891a463a952bd112fa5792cca1e6",
+    ".qoder/skills/speckit-checklist/SKILL.md": "d5bf736ba39ed590b4817ad5d18151686a75fa69b3d4b2d27a036327b84c2428",
+    ".qoder/skills/speckit-specify/SKILL.md": "d8f8bb9903513805c1b71e52704b2133e6b87ff19267e2cbd0d5046cc1680d24",
+    ".qoder/skills/speckit-tasks/SKILL.md": "bd066da39633148c770ffb55fe9f9dab6c4165f8c192d8f2e1e6e148c515058f"
   }
 }
