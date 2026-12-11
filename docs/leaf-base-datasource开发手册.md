@@ -430,6 +430,7 @@ public class UserServiceImpl extends GXMyBatisBaseServiceImpl<UserMapper, UserEn
 | `updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs, String rawWhereSql)` | 同上（默认方法，默认转调三参版本） | 追加原始条件文本 |
 | `updateFieldListener(Dict updateFieldData, Dict conditionFieldData)` | 指定字段更新 | 更新字段、条件字段 |
 | `updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators)` | 同上（默认方法，默认转调两参版本） | 追加条件操作符；同步/异步语义不变 |
+| `upsertEntityListener(T data)` | 单条 upsert（`insertOrUpdate` / `saveOrUpdate`） | 实体快照；**不含**插入/更新判定标记。默认空实现且不转调 save/update，需显式覆写才生效 |
 | `deleteListener(Dict data)` | 条件物理删除 | 条件字段与操作符、原始条件 |
 | `deleteSoftListener(Dict data)` | 条件软删除 | 条件字段与操作符、调用方显式传入的更新字段 |
 | `saveBatchListener(Dict data)` | 批量保存 | 批次实体列表 |
@@ -646,7 +647,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 | **按条件物理删除** | 是 | 仅拦截 `deleteCondition` |
 | **按主键物理删除** | **否** | 可能被配置为逻辑删除，无法判定真实语义 |
 | 通用服务层批量保存/批量新增或更新 | 是 | 整批一个事件 |
-| 单条 `BaseMapper.insertOrUpdate(T)`、`IService.saveOrUpdate(T)` | **否** | 这两个方法由接口默认方法（`insertOrUpdate`）或直接委托（`saveOrUpdate`）在**同一代理内部**自调用 `insert`/`updateById`，内层调用不经过 Mapper 代理，切面收不到调用，因此不产生事件。需要事件时改用 `GXMyBatisBaseService#updateOrCreate`（按主键/条件分派到被拦截的 `update` 或 `save`，实测各投递一次） |
+| 单条 `BaseMapper.insertOrUpdate(T)`、`IService.saveOrUpdate(T)` | 是 | 投递**独立**的 upsert 事件（`sync_upsert_entity` / `async_upsert_entity`），一次调用只投递一次。该方法是接口默认方法，内层 `insert`/`updateById` 属同一代理内自调用，外层切面只观测到 `insertOrUpdate` 一次，因此不会与既有 insert/update 切点重复投递。返回值只说明成功与否：**载荷不判定插入还是更新**，需要精确动作语义时用 `GXMyBatisBaseService#updateOrCreate`（分派到被拦截的 `update` 或 `save`，分别投递 update/save）。 |
 | `BaseMapper.insert(Collection)`、`updateById(Collection)`、`insertOrUpdate(Collection[, int | BiPredicate])` 等官方 JDBC 批量 API | **否** | 由 `BatchSqlSession` 直接执行语句，不经过被拦截的单条写方法，Mapper 代理层拿不到逐条结果。该缺口**无法**通过"把声明放到 Service 类型级声明上"绕过：`getBaseMapper()` 返回的是 Mapper 代理，不在批量切点 `target(ServiceImpl)` 的范围内（实测仍为 0 次投递）；需要监听时改用 `saveBatch`/`saveOrUpdateBatch` |
 | 自定义批量、原生批量 SQL | **否** | 不经过被拦截的调用路径 |
 

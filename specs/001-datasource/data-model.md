@@ -181,3 +181,62 @@ QUEUED → CANCELLED（停机超时未执行）
                                           │                     │
                                           └──────► 指标快照 ◄────┘
 ```
+
+---
+
+## 8. 单条 upsert 事件（增量，CR-20261211-070）
+
+单条 upsert 复用第 1 节的 `WriteOperationEvent` 结构，仅扩展操作种类、事件标识与载荷子集。
+
+| 字段 | 取值 / 说明 |
+| --- | --- |
+| `operation`（事件维度） | 新增枚举值 **upsert**（单条插入或更新，动作类型未知） |
+| `eventType` | `sync_upsert_entity` / `async_upsert_entity`（第 15、16 个稳定标识，只追加） |
+| `eventName` | `syncUpsertEntity` / `asyncUpsertEntity` |
+| 触发入口 | `BaseMapper.insertOrUpdate(T)`；`IService.saveOrUpdate(T)` 经委托自动覆盖 |
+| 生效判定 | 方法返回 `true` 即投递，返回 `false` 不投递（复用 `isSuccessfulResult`） |
+
+**载荷（`CallbackPayload` 子集）**
+
+| 字段 | 是否提供 | 说明 |
+| --- | --- | --- |
+| `operation` | 否（回调载荷） | 写方法名 `insertOrUpdate` 记录在事件的 `param.operationId`（投递元数据，格式 `<方法名>#<序号>`）中，与 `sync_save_entity` 一致**不进入**回调载荷；`contracts/event-payload.md` 的 `operation` 行描述的是载荷键，此处实测无该键 |
+| `entityData` | 是（回调载荷） | 实体字段快照；口径与 `sync_save_entity` 一致（`Convert.convert(Dict.class, 实体)`），回调实际收到的是该实体快照本身 |
+| `updateFields` | 否 | 该方法无更新字段参数；按"未使用字段为空集合"规则不写入该键 |
+| `conditionFields` / `conditionOperators` | 否 | 该方法无 wrapper 参数 |
+| `rawConditionSql` | 否 | 同上 |
+| `conditionLossless` | 否 | 非条件类操作，不写入该键 |
+| `degradeReasons` | 否 | 非条件类操作，不写入该键 |
+| `batchEntities` | 否 | 单条写入 |
+| `snapshotDegraded` / `snapshotScanTruncated` | 按需 | 沿用 `strict-snapshot` 扫描逻辑；`snapshotDegraded` 由扫描标记，`snapshotScanTruncated` 由预算截断标记 |
+
+**不提供的字段（明确约束）**
+
+- **插入/更新判定标记**：`insertOrUpdate` 只返回 `boolean`，框架不额外查询主键，因此不得提供 `isInsert`、`isUpdate`、`action` 之类的字段（FR-023）。监听方若需精确动作语义，改用 `GXMyBatisBaseService#updateOrCreate`（其内部按主键/条件分派到被拦截的 `update` 或 `save`，分别投递 `sync_update_entity` / `sync_save_entity`）。
+
+**状态流转**
+
+```text
+CREATED → SKIPPED（无监听声明）
+CREATED → PENDING_COMMIT → PUBLISHED（异步声明 + 活动事务）
+CREATED → PUBLISHED（同步声明，或异步但无事务）
+PENDING_COMMIT → DISCARDED（事务回滚）
+PUBLISHED → DELIVERED | FAILED | REJECTED | DEGRADED
+```
+
+与既有事件的区别仅在于 `operation` 取值与 `eventType`；计数口径（`delivered` / `failed` / `rejected` / `degraded` / `skipped`）完全复用，不新增计数器。
+
+**回调契约**
+
+```java
+default void upsertEntityListener(T data) {
+    // 默认空实现；不得委托给 saveEntityListener 或 updateEntityListener
+}
+```
+
+**校验规则**
+
+- `upsertEntityListener` 的默认实现 MUST 为空；委托会导致监听方把 upsert 误判为插入或更新。
+- 泛型 `T` 的解析与 `saveEntityListener` 完全一致（`TypeUtil.getTypeArgument`，无法解析时按原始类型传入）。
+- 载荷不得包含插入/更新判定标记；新增此类字段需按破坏性契约变更处理。
+- 监听器未重写该方法时不得收到任何 upsert 回调，也不得通过 save/update 回调"代为接收"。

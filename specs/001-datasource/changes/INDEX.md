@@ -8,3 +8,4 @@
 | CR-20261210-067 | bugfix | applied | `util/GXDBCommonUtils.java`（`assemblyUpdateWrapper`）；`it/`（新增双配置源条件 IT） | 修复 update-wrapper 条件绑定并补 local/Nacos 条件 IT | 2026-12-10 |
 | CR-20261211-068 | bugfix | applied | `aspect/mybatis/GXMyBatisPlusUpdateEntityAspect.java` | 修复 NOT LIKE 被发布为 LIKE 的操作符反转 | 2026-12-11 |
 | CR-20261211-069 | bugfix | applied | `listener/GXMyBatisBaseListener.java`、`aspect/mybatis/support/GXReadOnlyPayloadUtils.java`、`docs/leaf-base-datasource开发手册.md#3.3.5`、`it/MyBatisListenerIT.java` | 修复只读载荷在回调入口被复制为可变 Dict，并声明 upsert 能力边界 | 2026-12-11 |
+| CR-20261211-070 | clarification | applied | `spec.md#FR-021` ~ `FR-026`、`contracts/event-payload.md`、`contracts/listener-callback.md` | 澄清单条 upsert 事件的覆盖范围与语义 | 2026-12-11 |

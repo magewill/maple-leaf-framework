@@ -148,3 +148,45 @@
 **Alternatives considered**:
 - 引入 JMH：测试依赖与维护成本高，且 CI 中难以稳定通过。
 - 只做人工压测：无法形成持续门禁，缺陷容易回归。
+
+---
+
+## R13. 单条 upsert 的覆盖方式与事件类型（增量，CR-20261211-070）
+
+**Decision**: 新增独立切面拦截 `GXBaseMapper.insertOrUpdate(Object)`（`execution(* insertOrUpdate(Object))`），投递独立的 `sync_upsert_entity` / `async_upsert_entity` 事件，回调为 `upsertEntityListener(T data)` 且默认空实现、不委托给 save/update。
+
+**Rationale**:
+
+- `BaseMapper.insertOrUpdate(T)` 是 MyBatis-Plus 3.5.19 的接口默认方法，方法体内部的 `insert`/`updateById` 属同一代理内自调用，外层 AOP 切面只能观测到 `insertOrUpdate` 本身一次。双层代理实测证据：
+
+  ```text
+  outer class=$Proxy1 jdkProxy=true
+    [default body] this.class=$Proxy0
+  intercepted=[insertOrUpdate]
+  sql=[insert]
+  ```
+
+  因此"覆盖它"与"不重复投递"可以同时成立，无需改动 MyBatis-Plus。
+- 真实容器中 `getBaseMapper()` 返回的是 AOP 代理（`AopProxy=true`，JDK 动态代理），所以 `IService.saveOrUpdate(T)` 的委托路径同样被覆盖，无需额外拦截服务层。
+- 该方法只返回 `boolean`，框架无法在不增加主键查询的前提下判定本次是插入还是更新。复用 save/update 事件必然误标动作类型，违反"宁降级不伪造"的既定原则（FR-009/FR-010 的同一取舍），因此新增独立事件类型。
+- 默认空实现不委托：委托会让只实现 `saveEntityListener` 的监听器把 upsert 误当插入处理，属于伪造语义。
+
+**Alternatives considered**:
+
+- 在切面内复制 MP 的判定逻辑（ID 为空 → save，否则 `selectById` → update）：多一次数据库往返，且与 MP 内部实现重复，版本升级易漂移。
+- 近似判定（ID 为空 → save，否则 update）：ID 预置但行不存在时会误报为更新。
+- 一律投递 save：更新场景被标成新增，审计污染。
+- 新增服务层切面拦截 `IService.saveOrUpdate`：与 Mapper 层切点重叠，需要额外的跨层去重机制；且无法覆盖直接调用 `baseMapper.insertOrUpdate` 的场景。
+
+---
+
+## R14. upsert 事件在分发层的接入点（增量）
+
+**Decision**: 复用既有 `dispatch(...)` 与 `convertEntityPayload(...)`，不新增分发路径；`GXMyBatisListenerEventPublisher#createEvent` 的 `switch` 增加 upsert 分支，指向新增的 `GXMyBatisModelUpsertEntityEvent`。
+
+**Rationale**: `dispatch` 已承载递归深度计数、异常隔离、`propagate-exception` 处置与 `failed` 计数（AGENTS.md 关键行为 10、13、15）。在 upsert 路径复制这些逻辑会与既有语义漂移，且新增事件类与 `SaveEntityEvent` 同构，`createEvent` 的枚举 `switch` 由编译器强制补全分支。
+
+**Alternatives considered**:
+
+- 在 `GXMyBatisBaseListener` 内单独写一套 upsert 分发：复制异常隔离与深度计数，违反 AGENTS.md 关键行为 9。
+- 让 upsert 复用 `listenerSaveEntity`：载荷键不同（save 事件无 `operation` 键），且事件类型无法区分。

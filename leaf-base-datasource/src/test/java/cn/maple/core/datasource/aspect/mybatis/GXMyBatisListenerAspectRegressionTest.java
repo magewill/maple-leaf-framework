@@ -12,6 +12,7 @@ import cn.maple.core.datasource.enums.GXModelEventNamingEnums;
 import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
 import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntitySnapshotEvent;
+import cn.maple.core.datasource.event.GXMyBatisModelUpsertEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
 import cn.maple.core.datasource.listener.GXMyBatisSyncListener;
 import cn.maple.core.datasource.mapper.GXBaseMapper;
@@ -79,6 +80,8 @@ class GXMyBatisListenerAspectRegressionTest {
     private final GXMyBatisPlusUpdateEntityAspect updateEntityAspect = new GXMyBatisPlusUpdateEntityAspect(eventPublisher);
     private final GXMyBatisPlusSaveBatchEntityAspect saveBatchEntityAspect = new GXMyBatisPlusSaveBatchEntityAspect(eventPublisher);
     private final GXMyBatisPlusDeleteAspect deleteAspect = new GXMyBatisPlusDeleteAspect(eventPublisher);
+    private final GXMyBatisPlusUpsertEntityAspect upsertEntityAspect =
+            new GXMyBatisPlusUpsertEntityAspect(eventPublisher);
 
     private static GXMyBatisListenerEventPublisher newEventPublisher(GXMyBatisListenerProperties properties) {
         GXMyBatisListenerConfigResolver resolver = new GXMyBatisListenerConfigResolver(properties);
@@ -1226,6 +1229,123 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     @Test
+    void upsertPointcutMatchesOnlyTheSingleEntityOverload() throws Exception {
+        Around around = GXMyBatisPlusUpsertEntityAspect.class
+                .getDeclaredMethod("around", ProceedingJoinPoint.class)
+                .getAnnotation(Around.class);
+        AspectJExpressionPointcut pointcut = new AspectJExpressionPointcut();
+        pointcut.setExpression(around.value());
+
+        assertTrue(pointcut.matches(GXBaseMapper.class.getMethod("insertOrUpdate", Object.class), GXBaseMapper.class),
+                "The single-entity upsert must be intercepted");
+        assertFalse(pointcut.matches(GXBaseMapper.class.getMethod("insertOrUpdate", Collection.class), GXBaseMapper.class),
+                "The official JDBC batch overload must stay out of scope");
+        assertFalse(pointcut.matches(GXBaseMapper.class.getMethod("insert", Object.class), GXBaseMapper.class),
+                "The plain insert must keep its existing aspect only");
+        assertFalse(pointcut.matches(GXBaseMapper.class.getMethod("updateById", Object.class), GXBaseMapper.class),
+                "The primary-key update must keep its existing aspect only");
+        assertFalse(pointcut.matches(GXBaseMapper.class.getMethod("updateById", Collection.class), GXBaseMapper.class),
+                "The official JDBC batch update overload must stay out of scope");
+    }
+
+    @Test
+    void upsertPublishesOneEventWithoutClaimingInsertOrUpdate() throws Throwable {
+        ProceedingJoinPoint point = mockJoinPoint(new UpsertMapperImpl(),
+                UpsertMapper.class.getMethod("insertOrUpdate", Object.class));
+        Mockito.when(point.proceed()).thenReturn(true);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{Map.of("id", 7, "username", "alice")});
+        AtomicReference<GXBaseEvent<?>> published = new AtomicReference<>();
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisherMock = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            eventPublisherMock.when(() -> GXEventPublisherUtils.publishEvent(any())).thenAnswer(invocation -> {
+                published.set(invocation.getArgument(0));
+                return null;
+            });
+            assertTrue((Boolean) upsertEntityAspect.around(point), "The write result must be returned unchanged");
+            eventPublisherMock.verify(() -> GXEventPublisherUtils.publishEvent(any()), Mockito.times(1));
+        }
+
+        assertInstanceOf(GXMyBatisModelUpsertEntityEvent.class, published.get());
+        assertEquals(GXModelEventNamingEnums.SYNC_UPSERT_ENTITY.getEventType(), published.get().getEventType());
+        Dict source = (Dict) published.get().getSource();
+        // The payload mirrors a save event: a flat entity snapshot with no event metadata at all.
+        // The action is unknowable from a boolean, so neither an insert/update marker nor an
+        // `operation` key may appear here (contracts/event-payload.md 事件类型).
+        assertEquals(Set.of("id", "username"), source.keySet(),
+                "The upsert payload must be the bare entity snapshot, like sync_save_entity");
+        assertEquals("alice", source.getStr("username"));
+        assertEquals(7, source.getInt("id"));
+        assertFalse(source.containsKey(GXMyBatisEventConstant.OPERATION),
+                "No operation key may be published for a single-row upsert");
+        assertFalse(source.containsKey(GXMyBatisEventConstant.ENTITY_DATA),
+                "The entity snapshot must not be wrapped under entityData");
+    }
+
+    @Test
+    void upsertSkipsPublishWhenTheWriteReportsFailure() throws Throwable {
+        ProceedingJoinPoint point = mockJoinPoint(new UpsertMapperImpl(),
+                UpsertMapper.class.getMethod("insertOrUpdate", Object.class));
+        Mockito.when(point.proceed()).thenReturn(false);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{Map.of("id", 7)});
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisherMock = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            assertFalse((Boolean) upsertEntityAspect.around(point));
+            eventPublisherMock.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void upsertCallbackIsNotDelegatedToSaveOrUpdate() {
+        GXMyBatisModelUpsertEntityEvent<Dict> event = upsertEvent(SaveOnlyUpsertListener.class, "test-upsert-default");
+        SaveOnlyUpsertListener listener = new SaveOnlyUpsertListener();
+
+        try (MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+            new GXMyBatisSyncListener().listenerUpsertEntity(event);
+        }
+
+        assertEquals(0, listener.saveCalls, "An upsert must never reach saveEntityListener");
+        assertEquals(0, listener.updateCalls, "An upsert must never reach updateEntityListener");
+        assertEquals(1, listener.upsertCalls, "The upsert must reach upsertEntityListener exactly once");
+    }
+
+    @Test
+    void upsertReachesOnlyListenersThatOverrideTheUpsertCallback() {
+        // The listener below overrides save/update but not the upsert callback: the empty default
+        // must swallow the event instead of redirecting it to either overridden method.
+        GXMyBatisModelUpsertEntityEvent<Dict> event = upsertEvent(UpsertIgnoringListener.class, "test-upsert-ignored");
+        UpsertIgnoringListener listener = Mockito.spy(new UpsertIgnoringListener());
+
+        try (MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+            new GXMyBatisSyncListener().listenerUpsertEntity(event);
+        }
+
+        // The dispatch must still reach the upsert callback (proving the path works at all) ...
+        Mockito.verify(listener, Mockito.times(1)).upsertEntityListener(Mockito.any());
+        // ... and the empty default must not redirect it anywhere else.
+        assertEquals(0, listener.saveCalls, "The empty upsert default must not fall back to saveEntityListener");
+        assertEquals(0, listener.updateCalls, "The empty upsert default must not fall back to updateEntityListener");
+    }
+
+    private GXMyBatisModelUpsertEntityEvent<Dict> upsertEvent(Class<?> listenerClass, String operationId) {
+        // Same shape the aspect publishes: a flat entity snapshot, no operation / entityData keys.
+        Dict payload = Dict.create().set("id", 7L).set("username", "alice");
+        Dict param = Dict.create()
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ, listenerClass)
+                .set(GXMyBatisEventConstant.LISTENER_CLAZZ_NAME, listenerClass.getSimpleName())
+                .set(GXMyBatisEventConstant.PROPAGATE_EXCEPTION, false)
+                .set(GXMyBatisEventConstant.ASYNC_DELIVERY, false)
+                .set(GXMyBatisEventConstant.DEFERRED_DELIVERY, false)
+                .set(GXMyBatisEventConstant.OPERATION_ID, operationId);
+        return new GXMyBatisModelUpsertEntityEvent<>(payload,
+                GXModelEventNamingEnums.SYNC_UPSERT_ENTITY.getEventType(), param,
+                GXModelEventNamingEnums.SYNC_UPSERT_ENTITY.getEventName());
+    }
+
+    @Test
     void largeBatchWriteKeepsItsResultAndDeliversOnce() throws Throwable {
         // 1,000 rows x 120 fields is more than the GXBaseEvent snapshot node budget: re-snapshotting
         // the batch payload inside the event constructor would throw and fail the already-written
@@ -1593,6 +1713,59 @@ class GXMyBatisListenerAspectRegressionTest {
         @Override
         public void batchChangeListener(Dict data) {
             this.received = data;
+        }
+    }
+
+    @GXMyBatisListener(listenerClazz = SaveOnlyUpsertListener.class,
+            runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
+    private interface UpsertMapper {
+        boolean insertOrUpdate(Object entity);
+    }
+
+    private static class UpsertMapperImpl implements UpsertMapper {
+        @Override
+        public boolean insertOrUpdate(Object entity) {
+            return true;
+        }
+    }
+
+    private static class SaveOnlyUpsertListener implements GXMybatisListenerService<Object> {
+        private int saveCalls;
+        private int updateCalls;
+        private int upsertCalls;
+
+        @Override
+        public void saveEntityListener(Object data) {
+            this.saveCalls++;
+        }
+
+        @Override
+        public void updateEntityListener(Object data, Dict keyValuePairs, Dict keyOperatorPairs) {
+            this.updateCalls++;
+        }
+
+        @Override
+        public void upsertEntityListener(Object data) {
+            this.upsertCalls++;
+        }
+    }
+
+    /**
+     * Overrides the save and update callbacks but not the upsert one; the empty default must swallow
+     * the event rather than redirecting it to either overridden method.
+     */
+    private static class UpsertIgnoringListener implements GXMybatisListenerService<Object> {
+        private int saveCalls;
+        private int updateCalls;
+
+        @Override
+        public void saveEntityListener(Object data) {
+            this.saveCalls++;
+        }
+
+        @Override
+        public void updateEntityListener(Object data, Dict keyValuePairs, Dict keyOperatorPairs) {
+            this.updateCalls++;
         }
     }
 

@@ -14,10 +14,12 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 public class AsyncUserChangeRecorder implements GXMybatisListenerService<Dict> {
     public static final List<Dict> SAVE_EVENTS = new CopyOnWriteArrayList<>();
+    public static final List<Dict> UPSERT_EVENTS = new CopyOnWriteArrayList<>();
     public static final AtomicReference<String> EXECUTING_THREAD = new AtomicReference<>();
 
     public static void reset() {
         SAVE_EVENTS.clear();
+        UPSERT_EVENTS.clear();
         EXECUTING_THREAD.set(null);
     }
 
@@ -25,5 +27,11 @@ public class AsyncUserChangeRecorder implements GXMybatisListenerService<Dict> {
     public void saveEntityListener(Dict data) {
         EXECUTING_THREAD.set(Thread.currentThread().getName());
         SAVE_EVENTS.add(data);
+    }
+
+    @Override
+    public void upsertEntityListener(Dict data) {
+        EXECUTING_THREAD.set(Thread.currentThread().getName());
+        UPSERT_EVENTS.add(data);
     }
 }

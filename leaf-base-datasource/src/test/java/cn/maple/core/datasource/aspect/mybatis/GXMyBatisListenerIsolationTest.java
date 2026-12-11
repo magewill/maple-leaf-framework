@@ -379,6 +379,81 @@ class GXMyBatisListenerIsolationTest {
         return new GXMyBatisPlusSaveEntityAspect(eventPublisher);
     }
 
+    private ProceedingJoinPoint upsertPoint() {
+        ProceedingJoinPoint point = Mockito.mock(ProceedingJoinPoint.class);
+        MethodSignature signature = Mockito.mock(MethodSignature.class);
+        Method method;
+        try {
+            method = UpsertMapper.class.getMethod("insertOrUpdate", Object.class);
+        } catch (NoSuchMethodException exception) {
+            throw new IllegalStateException(exception);
+        }
+        Mockito.when(point.getTarget()).thenReturn(new UpsertMapperImpl());
+        Mockito.when(point.getSignature()).thenReturn(signature);
+        Mockito.when(signature.getMethod()).thenReturn(method);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{Map.of("id", 3)});
+        try {
+            Mockito.when(point.proceed()).thenReturn(true);
+        } catch (Throwable throwable) {
+            throw new IllegalStateException(throwable);
+        }
+        return point;
+    }
+
+    private GXMyBatisPlusUpsertEntityAspect upsertAspectWith(GXMyBatisListenerProperties properties) {
+        GXMyBatisListenerConfigResolver resolver = new GXMyBatisListenerConfigResolver(properties);
+        GXMyBatisListenerEventPublisher eventPublisher =
+                new GXMyBatisListenerEventPublisher(resolver, properties, new StandardEnvironment());
+        return new GXMyBatisPlusUpsertEntityAspect(eventPublisher);
+    }
+
+    @Test
+    void upsertCallbackFailureIsIsolatedByDefault() throws Throwable {
+        GXMyBatisPlusUpsertEntityAspect aspect = upsertAspectWith(new GXMyBatisListenerProperties());
+        long failedBefore = GXMyBatisListenerMetrics.snapshot().failed();
+        ThrowingUpsertListener listener = new ThrowingUpsertListener();
+
+        try (MockedStatic<GXEventPublisherUtils> publisher = Mockito.mockStatic(GXEventPublisherUtils.class);
+             MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            publisher.when(() -> GXEventPublisherUtils.publishEvent(any()))
+                    .thenAnswer(invocation -> {
+                        new GXMyBatisSyncListener().listenerUpsertEntity(invocation.getArgument(0));
+                        return null;
+                    });
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+
+            assertEquals(true, assertDoesNotThrow(() -> aspect.around(upsertPoint())),
+                    "A failing upsert callback must not change the write result");
+            assertEquals(failedBefore + 1, GXMyBatisListenerMetrics.snapshot().failed(),
+                    "The upsert callback failure must be counted exactly once");
+        }
+    }
+
+    @Test
+    void upsertCallbackFailurePropagatesWhenTheSwitchIsOn() throws Throwable {
+        GXMyBatisListenerProperties properties = new GXMyBatisListenerProperties();
+        properties.setPropagateException(true);
+        GXMyBatisPlusUpsertEntityAspect aspect = upsertAspectWith(properties);
+        ThrowingUpsertListener listener = new ThrowingUpsertListener();
+
+        try (MockedStatic<GXEventPublisherUtils> publisher = Mockito.mockStatic(GXEventPublisherUtils.class);
+             MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            publisher.when(() -> GXEventPublisherUtils.publishEvent(any()))
+                    .thenAnswer(invocation -> {
+                        new GXMyBatisSyncListener().listenerUpsertEntity(invocation.getArgument(0));
+                        return null;
+                    });
+            springContext.when(() -> GXSpringContextUtils.getBean(anyString(), Mockito.any(Class.class)))
+                    .thenReturn(listener);
+
+            IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                    () -> aspect.around(upsertPoint()));
+            assertEquals("upsert listener boom", thrown.getMessage(),
+                    "The original callback failure must surface unchanged, as for the other write events");
+        }
+    }
+
     private ProceedingJoinPoint savePoint() {
         ProceedingJoinPoint point = Mockito.mock(ProceedingJoinPoint.class);
         MethodSignature signature = Mockito.mock(MethodSignature.class);
@@ -424,6 +499,26 @@ class GXMyBatisListenerIsolationTest {
     @GXMyBatisListener(listenerClazz = AlphaListener.class, runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
     private interface AlphaMapper {
         Object insert(Object entity);
+    }
+
+    @GXMyBatisListener(listenerClazz = ThrowingUpsertListener.class,
+            runType = GXMyBatisEventConstant.MYBATIS_SYNC_EVENT)
+    private interface UpsertMapper {
+        boolean insertOrUpdate(Object entity);
+    }
+
+    private static class UpsertMapperImpl implements UpsertMapper {
+        @Override
+        public boolean insertOrUpdate(Object entity) {
+            return true;
+        }
+    }
+
+    private static class ThrowingUpsertListener implements GXMybatisListenerService<Object> {
+        @Override
+        public void upsertEntityListener(Object data) {
+            throw new IllegalStateException("upsert listener boom");
+        }
     }
 
     @GXMyBatisListener(listenerClazz = AlphaListener.class, runType = GXMyBatisEventConstant.MYBATIS_ASYNC_EVENT)

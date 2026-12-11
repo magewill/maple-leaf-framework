@@ -38,6 +38,10 @@ mvn -pl leaf-base-datasource -am test
 | V7 | 容量与拒绝：队列饱和、停机等待 | 执行器配置测试类 | 饱和时拒绝可观测、不在调用方执行、业务不失败 | SC-006、SC-007 |
 | V8 | 开关回退：关闭整体开关 / 异步开关 | `ApplicationContextRunner` 属性驱动 | 关闭后排队的异步任务为 0，行为等同无监听基线 | SC-007 |
 | V9 | 开销门禁：无声明零分配、有监听开销上限、批量内存 | 性能夹具测试类 | 无声明路径 0 次事件分配且 P95 ≤ 20 µs（1 ms 写入的 2%）；有监听 P95 ≤ 1 ms；1 万条批量分配 ≤ 载荷构造 2 倍 | SC-003、SC-004、SC-005 |
+| V10 | 单条 upsert 覆盖：`insertOrUpdate` / `saveOrUpdate` 各投递 1 次独立 upsert 事件 | 真实库 IT + 单测 | 回调类型为 `upsert_entity`；回调收到实体快照；save/update 回调均未被调用 | FR-021、FR-022 |
+| V11 | 单条 upsert 的动作不可判定：载荷不含插入/更新标记 | 真实库 IT 断言载荷键 | 载荷为实体字段（`username`/`score`/`id` 等），无 `isInsert`/`isUpdate`/`action`，也无 `operation`（与 save 事件同口径） | FR-023 |
+| V12 | upsert 回调默认不委托：未重写时既不收 upsert 也不被 save/update 顶替 | 单测 | 仅实现 `saveEntityListener` 的监听器在 upsert 时调用次数为 0 | FR-024 |
+| V13 | upsert 生效判定：返回 `false` 不投递 | 单测（桩返回 false） | 发布次数为 0 | FR-025 |
 
 ## 定向执行示例
 
@@ -50,7 +54,27 @@ mvn -pl leaf-base-datasource -am test -Dtest='GXMyBatisListenerConcurrencyTest'
 
 # 只看性能夹具（默认可能被跳过，需显式开启）
 mvn -pl leaf-base-datasource -am test -Dtest='GXMyBatisListenerOverheadTest' -Dmaple.perf.enabled=true
+
+# 单条 upsert 的真实库验证（凭据只经命令行传入，不落盘）
+mvn -o -pl leaf-base-datasource test \
+  -Dtest='MyBatisListenerIT' \
+  -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dmaple.it.enabled=true \
+  -DIT_DB_URL=jdbc:mysql://<host>:3306/test \
+  -DIT_DB_USER=<user> \
+  -DIT_DB_PASSWORD=<password>
 ```
+
+## 单条 upsert 验证要点（V10 ~ V13）
+
+| 断言点 | 期望 | 反向失效条件 |
+| --- | --- | --- |
+| `insertOrUpdate(T)` 返回 `true` | 投递 1 次，事件类型 `sync_upsert_entity` | 移除切面或切点写错 → 投递 0 次 |
+| `insertOrUpdate(T)` 返回 `false` | 投递 0 次 | 去掉 `isSuccessfulResult` 判定 → 投递 1 次 |
+| `IService.saveOrUpdate(T)` | 投递 1 次（经委托） | 额外拦截服务层 → 投递 2 次 |
+| 载荷内容 | 实体字段快照，无 `operation`、无动作标记 | 加入 `isInsert`/`isUpdate` 或 `operation` → 断言失败 |
+| 未重写 `upsertEntityListener` | 回调 0 次，save/update 回调也 0 次 | 把默认实现改为委托 → save 回调被调用 |
+| 既有 6 类写操作 | 事件类型与次数完全不变 | upsert 切点写成 `execution(* insert*(..))` → 误拦 `insert` |
 
 ## 开关验证方法
 

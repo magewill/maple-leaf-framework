@@ -35,6 +35,23 @@ public interface GXMybatisListenerService<T> {
         updateFieldListener(updateFieldData, conditionFieldData);
     }
 
+    /**
+     * Single-row upsert, triggered by {@code BaseMapper.insertOrUpdate(T)} (and therefore also by
+     * {@code IService.saveOrUpdate(T)}, which only delegates to it).
+     *
+     * <p>The payload carries the entity snapshot only: {@code insertOrUpdate} returns a bare
+     * {@code boolean}, so the framework cannot tell whether the row was inserted or updated without
+     * an extra primary-key lookup, and it deliberately does not guess. Use
+     * {@code GXMyBatisBaseService#updateOrCreate} when the exact action matters.</p>
+     *
+     * <p>The default implementation is intentionally empty and MUST NOT delegate to
+     * {@link #saveEntityListener(Object)} or {@link #updateEntityListener(Object, Dict, Dict)}:
+     * either target would claim an action that is not known. Listeners must override this method to
+     * receive upsert events.</p>
+     */
+    default void upsertEntityListener(T data) {
+    }
+
     default void deleteSoftListener(Dict data) {
         LOG.info("请自定义实现deleteSoftListener监听逻辑");
     }

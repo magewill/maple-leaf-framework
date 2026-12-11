@@ -1,6 +1,7 @@
 package cn.maple.core.datasource.it;
 
 import cn.hutool.core.lang.Dict;
+import cn.maple.core.datasource.dao.GXMyBatisDao;
 import cn.maple.core.datasource.it.entity.ListenerOrderEntity;
 import cn.maple.core.datasource.it.entity.ListenerOrderItemEntity;
 import cn.maple.core.datasource.it.entity.ListenerUserEntity;
@@ -23,6 +24,7 @@ import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
 import cn.maple.core.framework.dto.inner.condition.GXConditionEQ;
 import cn.maple.core.framework.dto.inner.field.GXUpdateStrField;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import org.apache.ibatis.executor.BatchResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -86,6 +89,12 @@ class MyBatisListenerIT {
 
     @Autowired
     private ListenerUserBatchService userBatchService;
+
+    @Autowired
+    private DeclaredUserService declaredUserService;
+
+    @Autowired
+    private DeclaredUserDao declaredDao;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -229,6 +238,49 @@ class MyBatisListenerIT {
     }
 
     @Test
+    void asyncUpsertRunsAfterCommitOnExecutorThread() throws Exception {
+        // Covers the async_upsert_entity event type end to end: the condition on
+        // GXMyBatisAsyncListener.listenerUpsertEntity and the after-commit delivery path are only
+        // exercised here, because a synchronous test would never reach them.
+        ListenerUserEntity entity = newEntity("async-upsert", 60);
+
+        new TransactionTemplate(transactionManager).execute(status -> {
+            asyncUserMapper.insertOrUpdate(entity);
+            return null;
+        });
+
+        await(Duration.ofSeconds(5), () -> !AsyncUserChangeRecorder.UPSERT_EVENTS.isEmpty());
+
+        assertEquals(1, AsyncUserChangeRecorder.UPSERT_EVENTS.size(),
+                "An async upsert must deliver exactly one upsert event");
+        assertEquals("async-upsert", AsyncUserChangeRecorder.UPSERT_EVENTS.getFirst().getStr("username"));
+        assertTrue(AsyncUserChangeRecorder.SAVE_EVENTS.isEmpty(),
+                "The async upsert must not be delivered as an async save");
+        String threadName = AsyncUserChangeRecorder.EXECUTING_THREAD.get();
+        assertNotNull(threadName);
+        assertTrue(threadName.startsWith("maple-framework-mybatis-event-async-"),
+                () -> "Unexpected executor thread: " + threadName);
+        assertEquals(1, countRows(entity.getId()));
+    }
+
+    @Test
+    void asyncUpsertIsNotDeliveredWhenTransactionRollsBack() throws Exception {
+        ListenerUserEntity entity = newEntity("async-upsert-rollback", 61);
+
+        new TransactionTemplate(transactionManager).execute(status -> {
+            asyncUserMapper.insertOrUpdate(entity);
+            status.setRollbackOnly();
+            return null;
+        });
+
+        Thread.sleep(500L);
+
+        assertTrue(AsyncUserChangeRecorder.UPSERT_EVENTS.isEmpty(),
+                "A rolled-back async upsert must not deliver any event");
+        assertEquals(0, countRows(entity.getId()));
+    }
+
+    @Test
     void twoTableAsyncTransactionDeliversBothEventsAfterCommit() throws Exception {
         new TransactionTemplate(transactionManager).execute(status -> {
             ListenerOrderEntity order = newOrder("ORD-1001", 100);
@@ -316,23 +368,91 @@ class MyBatisListenerIT {
     }
 
     @Test
-    void singleUpsertHelpersBypassTheListenerChain() {
+    void singleUpsertDeliversOneUpsertEventWithoutClaimingTheAction() {
         // BaseMapper.insertOrUpdate(T) is a default method that calls insert/updateById on the same
-        // proxy, and IService.saveOrUpdate(T) only delegates to it, so neither re-enters the Mapper
-        // proxy and no aspect can observe the write. The behaviour is pinned here because the manual
-        // declares it as an explicit capability boundary (FR-012).
+        // proxy, so the inner calls never re-enter the AOP proxy. The aspect therefore observes the
+        // write exactly once (FR-021). Because the method returns a bare boolean, the callback must
+        // receive the entity snapshot only and must not be told whether a row was inserted or
+        // updated (FR-023).
         ListenerUserEntity inserted = newEntity("upsert-insert", 1);
-        userMapper.insertOrUpdate(inserted);
+        assertTrue(userMapper.insertOrUpdate(inserted), "insertOrUpdate must report success for a new row");
         assertEquals(1, countRowsOf(TABLE_NAME), "insertOrUpdate must persist a new row");
-        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "insertOrUpdate(T) must not deliver a save event");
-        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(), "insertOrUpdate(T) must not deliver an update event");
+        assertEquals(1, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "A successful upsert must deliver exactly one upsert event");
+        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "An upsert must not be reported as a save");
+        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(), "An upsert must not be reported as an update");
 
-        inserted.setScore(5);
-        userMapper.insertOrUpdate(inserted);
+        Dict payload = UserChangeRecorder.UPSERT_EVENTS.getFirst();
+        assertEquals("upsert-insert", payload.getStr("username"));
+        assertEquals(1, payload.getInt("score"));
+        assertEquals(inserted.getId(), payload.getLong("id"));
+        assertFalse(payload.containsKey("operation"),
+                "A single-row event carries the entity snapshot, not the event metadata");
+        assertFalse(payload.containsKey("isInsert"), "The payload must not claim the row was inserted");
+        assertFalse(payload.containsKey("isUpdate"), "The payload must not claim the row was updated");
+    }
+
+    @Test
+    void singleUpsertOnAnExistingRowStillDeliversOneUpsertEvent() {
+        ListenerUserEntity existing = newEntity("upsert-update", 1);
+        assertTrue(userMapper.insertOrUpdate(existing));
+        UserChangeRecorder.reset();
+
+        existing.setScore(5);
+        assertTrue(userMapper.insertOrUpdate(existing), "insertOrUpdate must report success for an existing row");
         assertEquals(5, jdbcTemplate.queryForObject(
-                "SELECT score FROM " + TABLE_NAME + " WHERE id = ?", Integer.class, inserted.getId()));
-        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "insertOrUpdate(T) on an existing row stays silent");
-        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(), "insertOrUpdate(T) on an existing row stays silent");
+                "SELECT score FROM " + TABLE_NAME + " WHERE id = ?", Integer.class, existing.getId()));
+        assertEquals(1, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "An upsert on an existing row must still deliver exactly one event, not two");
+        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(), "The update branch must not be reported as a save");
+        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(),
+                "The update branch is an upsert, not a plain primary-key update");
+    }
+
+    @Test
+    void updateOrCreateKeepsDeliveringTheExactAction() {
+        // FR-026: the framework's own upsert helper must keep dispatching to the intercepted
+        // update/save paths, so listeners still learn whether a row was created or changed. A
+        // regression that reroutes it through insertOrUpdate would deliver an upsert event instead.
+        ListenerUserEntity created = newEntity("upsert-or-create-new", 2);
+        declaredDao.updateOrCreate(created, List.of());
+        assertEquals(1, UserChangeRecorder.SAVE_EVENTS.size(),
+                "Creating through updateOrCreate must deliver a save event");
+        assertEquals(0, UserChangeRecorder.UPDATE_EVENTS.size());
+        assertEquals(0, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "updateOrCreate must not be reported as a bare upsert");
+
+        UserChangeRecorder.reset();
+        created.setScore(9);
+        declaredDao.updateOrCreate(created, List.of());
+        assertEquals(1, UserChangeRecorder.UPDATE_EVENTS.size(),
+                "Updating through updateOrCreate must deliver an update event");
+        assertEquals(0, UserChangeRecorder.SAVE_EVENTS.size());
+        assertEquals(0, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "updateOrCreate must not be reported as a bare upsert");
+    }
+
+    @Test
+    void serviceSaveOrUpdateDelegatesToTheSingleUpsertInterception() {
+        // IService.saveOrUpdate(T) only delegates to BaseMapper.insertOrUpdate(T), so a service whose
+        // mapper declares the listener must deliver exactly one upsert event - not two, and not a
+        // save/update pair.
+        ListenerUserEntity entity = newEntity("upsert-service", 3);
+        assertTrue(declaredUserService.saveOrUpdate(entity),
+                "saveOrUpdate must delegate to the intercepted insertOrUpdate");
+        assertEquals(1, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "The delegating call must deliver exactly one upsert event, not two");
+        assertTrue(UserChangeRecorder.SAVE_EVENTS.isEmpty(),
+                "saveOrUpdate must not additionally deliver a save event");
+        assertTrue(UserChangeRecorder.UPDATE_EVENTS.isEmpty(),
+                "saveOrUpdate must not additionally deliver an update event");
+
+        entity.setScore(8);
+        UserChangeRecorder.reset();
+        assertTrue(declaredUserService.saveOrUpdate(entity),
+                "saveOrUpdate on an existing row must still succeed");
+        assertEquals(1, UserChangeRecorder.UPSERT_EVENTS.size(),
+                "An update through saveOrUpdate must deliver exactly one upsert event");
     }
 
     @Test
@@ -422,5 +542,25 @@ class MyBatisListenerIT {
             Thread.sleep(20L);
         }
         assertFalse(System.nanoTime() >= deadline && !condition.getAsBoolean(), "Condition not met within " + timeout);
+    }
+
+    /**
+     * Service over the listener-declaring mapper, used to prove that {@code IService.saveOrUpdate(T)}
+     * reaches the single-entity upsert interception through its delegation.
+     *
+     * <p>{@link ListenerUserBatchService} cannot be used for this: it is bound to
+     * {@code ListenerBatchUserMapper}, which deliberately declares no listener so the batch payload
+     * keeps exactly one recipient.</p>
+     */
+    @Service
+    static class DeclaredUserService extends ServiceImpl<ListenerUserMapper, ListenerUserEntity> {
+    }
+
+    /**
+     * Dao over the listener-declaring mapper, used to prove that {@code updateOrCreate} keeps
+     * dispatching to the intercepted {@code update}/ {@code save} paths (FR-026).
+     */
+    @Service
+    static class DeclaredUserDao extends GXMyBatisDao<ListenerUserMapper, ListenerUserEntity, Long> {
     }
 }

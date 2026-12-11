@@ -12,6 +12,7 @@ import cn.maple.core.datasource.event.GXMyBatisModelSaveBatchEntitySnapshotEvent
 import cn.maple.core.datasource.event.GXMyBatisModelSaveEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateEntityEvent;
 import cn.maple.core.datasource.event.GXMyBatisModelUpdateFieldEvent;
+import cn.maple.core.datasource.event.GXMyBatisModelUpsertEntityEvent;
 import cn.maple.core.framework.event.GXBaseEvent;
 import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
@@ -594,6 +595,10 @@ public class GXMyBatisListenerEventPublisher {
                     new GXMyBatisModelSaveEntityEvent<>(source, eventType, eventParam, eventName);
             case SYNC_UPDATE_ENTITY, ASYNC_UPDATE_ENTITY ->
                     new GXMyBatisModelUpdateEntityEvent<>(source, eventType, eventParam, eventName);
+            // insertOrUpdate returns a bare boolean, so the delivery cannot claim insert or update;
+            // it gets its own event so a listener never mistakes it for either one.
+            case SYNC_UPSERT_ENTITY, ASYNC_UPSERT_ENTITY ->
+                    new GXMyBatisModelUpsertEntityEvent<>(source, eventType, eventParam, eventName);
             case SYNC_UPDATE_FIELD, ASYNC_UPDATE_FIELD ->
                     new GXMyBatisModelUpdateFieldEvent<>(source, eventType, eventParam, eventName);
             case SYNC_DELETE_SOFT, ASYNC_DELETE_SOFT ->

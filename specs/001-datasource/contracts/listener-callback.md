@@ -12,6 +12,7 @@ public interface GXMybatisListenerService<T> {
     default void updateEntityListener(T data, Dict keyValuePairs, Dict keyOperatorPairs, String rawWhereSql);
     default void updateFieldListener(Dict updateFieldData, Dict conditionFieldData);
     default void updateFieldListener(Dict updateFieldData, Dict conditionFieldData, Dict conditionOperators);
+    default void upsertEntityListener(T data);
     default void deleteSoftListener(Dict data);
     default void deleteListener(Dict data);
     default void saveBatchListener(Dict data);
@@ -28,6 +29,7 @@ public interface GXMybatisListenerService<T> {
 | `updateEntityListener`（4 参） | 同上 | 追加原始条件文本；默认委托给 3 参版本，保证旧实现继续可用 |
 | `updateFieldListener`（2 参） | 指定字段更新成功 | 更新字段 + 条件字段 |
 | `updateFieldListener`（3 参） | 同上 | 追加条件操作符；默认委托给 2 参版本，保证旧实现继续可用 |
+| `upsertEntityListener` | 单条 upsert（`insertOrUpdate`）成功 | 实体快照；**不提供**插入/更新判定标记（该方法只返回布尔值） |
 | `deleteSoftListener` | 条件软删除成功 | 条件字段 + 调用方显式传入的更新字段；框架追加的逻辑删除列不出现在载荷中 |
 | `deleteListener` | 条件物理删除成功 | 条件字段 |
 | `saveBatchListener` | 批量保存成功 | 批次实体列表，保持顺序 |
@@ -67,4 +69,5 @@ public interface GXMybatisListenerService<T> {
 ## 兼容性规则
 
 - 既有方法签名保持不变；新增能力只能以 `default` 方法追加。
+- `upsertEntityListener` 的默认实现 MUST 为空且 MUST NOT 委托给 `saveEntityListener` 或 `updateEntityListener`：upsert 无法判定本次是插入还是更新，委托会让监听方误判动作类型。既有实现无需改动即可编译，但需显式重写 `upsertEntityListener` 才会收到 upsert 事件。
 - 不得改变既有回调的触发时机与次数语义（本次修复的去重与隔离属于缺陷修复，见 spec 附录）。

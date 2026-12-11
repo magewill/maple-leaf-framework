@@ -14,6 +14,7 @@
 | `sync_delete` | `syncDelete` | 同步 | 条件物理删除 | 条件字段、原始条件 |
 | `sync_save_batch_entity` | `syncSaveBatchEntity` | 同步 | 批量保存 | 批次实体列表 |
 | `sync_batch_change` | `syncBatchChange` | 同步 | 批量新增或更新 | 批次实体列表 |
+| `sync_upsert_entity` | `syncUpsertEntity` | 同步 | 单条 upsert（`insertOrUpdate`） | 实体快照；不含插入/更新判定，不含 `operation` 键（与 `save` 事件同口径） |
 | `async_save_entity` | `asyncSaveEntity` | 异步 | 单条插入 | 同上 |
 | `async_update_entity` | `asyncUpdateEntity` | 异步 | 按条件/按主键更新 | 同上 |
 | `async_update_field` | `asyncUpdateField` | 异步 | 指定字段更新 | 同上 |
@@ -21,14 +22,17 @@
 | `async_delete` | `asyncDelete` | 异步 | 条件物理删除 | 同上 |
 | `async_save_batch_entity` | `asyncSaveBatchEntity` | 异步 | 批量保存 | 同上 |
 | `async_batch_change` | `asyncBatchChange` | 异步 | 批量新增或更新 | 同上 |
+| `async_upsert_entity` | `asyncUpsertEntity` | 异步 | 单条 upsert（`insertOrUpdate`） | 同上 |
 
 **约束**：事件标识字符串为对外契约，不得修改；新增操作类型时同时追加同步与异步标识各一个。
+
+**单条 upsert 的载荷边界**：`insertOrUpdate(T)` 只返回 `boolean`，框架不额外查询主键以判定本次是插入还是更新，因此 upsert 事件只提供实体快照，既不含 `conditionFields`（该方法无 wrapper 参数），也不含任何插入/更新标记。写方法名记录在事件 `param` 的 `operationId` 元数据中（格式 `<方法名>#<序号>`），但**不进入回调载荷**（与 `sync_save_entity` 一致）。需要精确动作语义时使用 `GXMyBatisBaseService#updateOrCreate`（分别投递 save 或 update）。
 
 ## 载荷字段
 
 | 字段 | 实现键 | 类型 | 空值语义 | 说明 |
 | --- | --- | --- | --- | --- |
-| `operation` | `operation` | 字符串 | 键缺失 | 被拦截的写方法名；仅更新（`update` / `updateById`）、物理删除（`deleteCondition`）、批量保存（`saveBatch` / `saveOrUpdateBatch`）载荷写入该键，其余事件不含该键 |
+| `operation` | `operation` | 字符串 | 键缺失 | 被拦截的写方法名；仅更新（`update` / `updateById`）、物理删除（`deleteCondition`）、批量保存（`saveBatch` / `saveOrUpdateBatch`）载荷写入该键，其余事件不含该键（单条 upsert 与单条保存同口径，方法名只在事件 `param.operationId` 中） |
 | `entityData` | `entityData` | 键值映射 | 空映射 | 实体字段快照；键为驼峰属性名 |
 | `updateFields` | `updateFieldData` | 键值映射 | 空映射 | 被修改字段及新值 |
 | `conditionFields` | `conditionFieldData` / `keyValuePairs` | 键值映射 | 空映射 | 条件字段及取值；`in`/`between` 为列表，`is null` 为 `null`；更新回调沿用历史参数名 `keyValuePairs` |

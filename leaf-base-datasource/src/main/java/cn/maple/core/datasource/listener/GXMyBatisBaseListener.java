@@ -58,6 +58,16 @@ interface GXMyBatisBaseListener {
         });
     }
 
+    default void listenerUpsertEntity(GXMyBatisModelUpsertEntityEvent<Dict> upsertEntityEvent) {
+        dispatch("upsertEntity", upsertEntityEvent, () -> {
+            Dict source = upsertEntityEvent.getSource();
+            Class<? extends GXMybatisListenerService<?>> listenerClazz = resolveListenerClass(upsertEntityEvent.getParam());
+            GXMybatisListenerService<Object> listener = resolveListenerBean(listenerClazz);
+            // The upsert payload mirrors a save event: the source is the entity snapshot itself.
+            listener.upsertEntityListener(convertEntityPayload(listenerClazz, source));
+        });
+    }
+
     default void listenerUpdateField(GXMyBatisModelUpdateFieldEvent<Dict> updateFieldEvent) {
         dispatch("updateField", updateFieldEvent, () -> {
             Dict source = updateFieldEvent.getSource();

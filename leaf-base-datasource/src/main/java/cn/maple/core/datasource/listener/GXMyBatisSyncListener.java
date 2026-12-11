@@ -19,6 +19,11 @@ public class GXMyBatisSyncListener implements GXMyBatisBaseListener {
         GXMyBatisBaseListener.super.listenerUpdateEntity(updateEntityEvent);
     }
 
+    @EventListener(condition = "T(cn.maple.core.datasource.enums.GXModelEventNamingEnums).SYNC_UPSERT_ENTITY.getEventType().equals(#root.event.eventType)")
+    public void listenerUpsertEntity(GXMyBatisModelUpsertEntityEvent<Dict> upsertEntityEvent) {
+        GXMyBatisBaseListener.super.listenerUpsertEntity(upsertEntityEvent);
+    }
+
     @EventListener(condition = "T(cn.maple.core.datasource.enums.GXModelEventNamingEnums).SYNC_UPDATE_FIELD.getEventType().equals(#root.event.eventType)")
     public void listenerUpdateField(GXMyBatisModelUpdateFieldEvent<Dict> updateFieldEvent) {
         GXMyBatisBaseListener.super.listenerUpdateField(updateFieldEvent);

@@ -2,6 +2,7 @@ package cn.maple.core.datasource.it;
 
 import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusDeleteAspect;
 import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusDeleteSoftAspect;
+import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusUpsertEntityAspect;
 import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusSaveBatchEntityAspect;
 import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusSaveEntityAspect;
 import cn.maple.core.datasource.aspect.mybatis.GXMyBatisPlusUpdateEntityAspect;
@@ -54,6 +55,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
         GXMyBatisListenerConfigResolver.class,
         GXMyBatisListenerEventPublisher.class,
         GXMyBatisPlusSaveEntityAspect.class,
+        GXMyBatisPlusUpsertEntityAspect.class,
         GXMyBatisPlusUpdateEntityAspect.class,
         GXMyBatisPlusUpdateFieldAspect.class,
         GXMyBatisPlusDeleteAspect.class,
@@ -69,7 +71,9 @@ import org.springframework.scheduling.annotation.EnableAsync;
         SyncOrderItemEventRecorder.class,
         ThrowingUserListener.class,
         UserBatchChangeRecorder.class,
-        ListenerUserBatchService.class
+        ListenerUserBatchService.class,
+        MyBatisListenerIT.DeclaredUserService.class,
+        MyBatisListenerIT.DeclaredUserDao.class
 })
 public class MyBatisListenerITApplication {
     @Bean

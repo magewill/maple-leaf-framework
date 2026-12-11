@@ -12,6 +12,8 @@ public enum GXModelEventNamingEnums {
 
     SYNC_UPDATE_ENTITY("sync_update_entity", "syncUpdateEntity", "同步更新实体对象"),
 
+    SYNC_UPSERT_ENTITY("sync_upsert_entity", "syncUpsertEntity", "同步单条 upsert 实体对象"),
+
     SYNC_UPDATE_FIELD("sync_update_field", "syncUpdateField", "同步更新指定字段"),
 
     SYNC_DELETE_SOFT("sync_delete_soft", "syncDeleteSoft", "同步通过条件软删除"),
@@ -25,6 +27,8 @@ public enum GXModelEventNamingEnums {
     ASYNC_BATCH_CHANGE("async_batch_change", "asyncBatchChange", "异步批量新增或更新实体对象"),
 
     ASYNC_UPDATE_ENTITY("async_update_entity", "asyncUpdateEntity", "异步更新实体对象"),
+
+    ASYNC_UPSERT_ENTITY("async_upsert_entity", "asyncUpsertEntity", "异步单条 upsert 实体对象"),
 
     ASYNC_UPDATE_FIELD("async_update_field", "asyncUpdateField", "异步更新指定字段"),
 
