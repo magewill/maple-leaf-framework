@@ -12,6 +12,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Configuration
 public class GXHandlerMethodArgumentResolverConfigurer implements InitializingBean {
@@ -27,9 +28,8 @@ public class GXHandlerMethodArgumentResolverConfigurer implements InitializingBe
         if (MapUtil.isNotEmpty(customerHandlerMethodArgumentResolver)) {
             customerHandlerMethodArgumentResolver.forEach((beanName, argumentResolver) -> customArgumentResolvers.add(argumentResolver));
         }
-        assert defaultArgumentResolvers != null;
-        customArgumentResolvers.addAll(defaultArgumentResolvers);
-        //List<HandlerMethodArgumentResolver> lastArgumentResolvers = CollUtil.distinct(customArgumentResolvers);
+        Objects.requireNonNull(defaultArgumentResolvers, "Default argument resolvers must not be null");
+        customArgumentResolvers.addAll(defaultArgumentResolvers);        //List<HandlerMethodArgumentResolver> lastArgumentResolvers = CollUtil.distinct(customArgumentResolvers);
         requestMappingHandlerAdapter.setArgumentResolvers(customArgumentResolvers);
     }
 }

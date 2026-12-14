@@ -28,7 +28,20 @@ class GXXssHttpServletRequestWrapperTest {
 
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
 
-        assertEquals("alert(1)", wrapper.getParameter("test"));
+        assertEquals("&lt;script&gt;alert(1)&lt;/script&gt;", wrapper.getParameter("test"));
+    }
+
+    @Test
+    @DisplayName("keeps plain text and only escapes markup metacharacters")
+    void testPlainTextIsPreservedWhenFilteringParameters() throws IOException {
+        HttpServletRequest request = jsonRequest("");
+        when(request.getParameter("expr")).thenReturn("5 < 6 and 7 > 6");
+        when(request.getParameter("quote")).thenReturn("say \"hi\"");
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertEquals("5 &lt; 6 and 7 &gt; 6", wrapper.getParameter("expr"));
+        assertEquals("say &quot;hi&quot;", wrapper.getParameter("quote"));
     }
 
     @Test
@@ -51,7 +64,7 @@ class GXXssHttpServletRequestWrapperTest {
 
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
 
-        assertArrayEquals(new String[]{"alert(1)", "normal text", null}, wrapper.getParameterValues("test"));
+        assertArrayEquals(new String[]{"&lt;script&gt;alert(1)&lt;/script&gt;", "normal text", null}, wrapper.getParameterValues("test"));
         assertArrayEquals(new String[]{"<script>alert(1)</script>", "normal text", null}, values);
     }
 
@@ -65,7 +78,7 @@ class GXXssHttpServletRequestWrapperTest {
 
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
 
-        assertArrayEquals(new String[]{"alert(1)", "normal text"}, wrapper.getParameterMap().get("param1"));
+        assertArrayEquals(new String[]{"&lt;script&gt;alert(1)&lt;/script&gt;", "normal text"}, wrapper.getParameterMap().get("param1"));
         assertArrayEquals(new String[]{"<script>alert(1)</script>", "normal text"}, parameterMap.get("param1"));
     }
 
@@ -91,7 +104,7 @@ class GXXssHttpServletRequestWrapperTest {
 
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
 
-        assertEquals("alert('XSS')", wrapper.getHeader("User-Agent"));
+        assertEquals("&lt;script&gt;alert('XSS')&lt;/script&gt;", wrapper.getHeader("User-Agent"));
     }
 
     @Test
@@ -105,6 +118,21 @@ class GXXssHttpServletRequestWrapperTest {
 
         assertEquals("Bearer <token>", wrapper.getHeader(HttpHeaders.AUTHORIZATION));
         assertEquals(MediaType.APPLICATION_JSON_VALUE, wrapper.getHeader(HttpHeaders.CONTENT_TYPE));
+    }
+
+    @Test
+    @DisplayName("keeps header values that carry no markup unchanged")
+    void testHeadersWithoutMarkupAreNotEscaped() throws IOException {
+        HttpServletRequest request = jsonRequest("");
+        when(request.getHeader("If-None-Match")).thenReturn("\"abc123\"");
+        when(request.getHeader("Referer")).thenReturn("https://host/path?a=1&b=2");
+        when(request.getHeader(HttpHeaders.CONTENT_DISPOSITION)).thenReturn("attachment; filename=\"report.pdf\"");
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertEquals("\"abc123\"", wrapper.getHeader("If-None-Match"));
+        assertEquals("https://host/path?a=1&b=2", wrapper.getHeader("Referer"));
+        assertEquals("attachment; filename=\"report.pdf\"", wrapper.getHeader(HttpHeaders.CONTENT_DISPOSITION));
     }
 
     @Test
@@ -122,7 +150,7 @@ class GXXssHttpServletRequestWrapperTest {
     @DisplayName("filters JSON body once and serves cached bytes repeatedly")
     void testJsonBodyXssFiltering() throws IOException {
         String jsonWithXss = "{\"name\":\"<script>alert(1)</script>\",\"desc\":\"<img src=x onerror=alert(2)>\"}";
-        String expectedJson = "{\"name\":\"alert(1)\",\"desc\":\"<img src=\\\"x\\\" />\"}";
+        String expectedJson = "{\"name\":\"&lt;script&gt;alert(1)&lt;/script&gt;\",\"desc\":\"<img src=\\\"x\\\" />\"}";
         HttpServletRequest request = jsonRequest(jsonWithXss);
 
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
@@ -132,6 +160,71 @@ class GXXssHttpServletRequestWrapperTest {
         verify(request, times(1)).getInputStream();
         assertEquals(expectedJson.getBytes(StandardCharsets.UTF_8).length, wrapper.getContentLengthLong());
         assertEquals(expectedJson.getBytes(StandardCharsets.UTF_8).length, wrapper.getContentLength());
+    }
+
+    @Test
+    @DisplayName("keeps JSON body text that only contains comparison operators")
+    void testJsonBodyPlainTextIsPreserved() throws IOException {
+        String json = "{\"expr\":\"5 < 6 and 7 > 6\"}";
+        HttpServletRequest request = jsonRequest(json);
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertEquals("{\"expr\":\"5 &lt; 6 and 7 &gt; 6\"}", readInputStream(wrapper.getInputStream()));
+    }
+
+    @Test
+    @DisplayName("passes malformed JSON bodies through unchanged")
+    void testMalformedJsonBodyIsPassedThrough() throws IOException {
+        String malformed = "{\"a\":\"x\",}";
+        HttpServletRequest request = jsonRequest(malformed);
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertEquals(malformed, readInputStream(wrapper.getInputStream()));
+    }
+
+    @Test
+    @DisplayName("keeps the Content-Length header consistent with the rewritten body")
+    void testContentLengthHeaderMatchesRewrittenBody() throws IOException {
+        String json = "{\"note\":\"a&b<c\"}";
+        HttpServletRequest request = jsonRequest(json);
+        when(request.getHeader(HttpHeaders.CONTENT_LENGTH))
+                .thenReturn(String.valueOf(json.getBytes(StandardCharsets.UTF_8).length));
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        String headerValue = wrapper.getHeader(HttpHeaders.CONTENT_LENGTH);
+        assertEquals(String.valueOf(wrapper.getContentLength()), headerValue);
+        assertTrue(wrapper.getContentLength() > json.length());
+    }
+
+    @Test
+    @DisplayName("does not add a Content-Length header when the request had none")
+    void testContentLengthHeaderStaysAbsentWhenOriginalRequestHasNone() throws IOException {
+        HttpServletRequest request = jsonRequest("{\"a\":\"b\"}");
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertNull(wrapper.getHeader(HttpHeaders.CONTENT_LENGTH));
+    }
+
+    @Test
+    @DisplayName("does not buffer JSON bodies above the sanitizing threshold")
+    void testLargeJsonBodyIsPassedThroughWithoutBuffering() throws IOException {
+        byte[] largeBody = new byte[2 * 1024 * 1024 + 1];
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        ServletInputStream originalStream = createServletInputStream(largeBody);
+        when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn(MediaType.APPLICATION_JSON_VALUE);
+        when(request.getContentLengthLong()).thenReturn((long) largeBody.length);
+        when(request.getContentLength()).thenReturn(largeBody.length);
+        when(request.getInputStream()).thenReturn(originalStream);
+
+        GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
+
+        assertSame(originalStream, wrapper.getInputStream());
+        assertEquals(largeBody.length, wrapper.getContentLength());
+        assertFalse(originalStream.isFinished());
     }
 
     @Test

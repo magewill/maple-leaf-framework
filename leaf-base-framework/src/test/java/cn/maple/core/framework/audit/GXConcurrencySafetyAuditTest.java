@@ -2,10 +2,10 @@ package cn.maple.core.framework.audit;
 
 import cn.maple.core.framework.util.GXConcurrentToolsUtils;
 import cn.maple.core.framework.util.GXCurrentRequestContextUtils;
+import com.github.benmanes.caffeine.cache.Cache;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -47,15 +47,16 @@ class GXConcurrencySafetyAuditTest {
     }
 
     @Test
-    void rateLimiterKeepsOneEntryPerDistinctClientId() throws Exception {
-        Map<String, ?> timestamps = rateLimitRegistry();
+    void rateLimiterKeepsRegistryBoundedAndExpiring() throws Exception {
+        Cache<String, ?> timestamps = rateLimitRegistry();
 
         for (int index = 0; index < 1000; index++) {
             GXCurrentRequestContextUtils.isRateLimited("audit-client-" + index);
         }
 
-        assertTrue(timestamps.size() >= 1000);
-        assertTrue(timestamps.containsKey("audit-client-999"));
+        assertTrue(timestamps.estimatedSize() <= 100_000L);
+        assertTrue(timestamps.policy().eviction().isPresent());
+        assertTrue(timestamps.policy().expireAfterAccess().isPresent());
     }
 
     private ThreadPoolExecutor sharedPool() throws Exception {
@@ -65,9 +66,9 @@ class GXConcurrencySafetyAuditTest {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, ?> rateLimitRegistry() throws Exception {
-        Field field = GXCurrentRequestContextUtils.class.getDeclaredField("requestTimestamps");
+    private Cache<String, ?> rateLimitRegistry() throws Exception {
+        Field field = GXCurrentRequestContextUtils.class.getDeclaredField("REQUEST_TIMESTAMPS");
         field.setAccessible(true);
-        return (Map<String, ?>) field.get(null);
+        return (Cache<String, ?>) field.get(null);
     }
 }

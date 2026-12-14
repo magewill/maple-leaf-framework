@@ -65,7 +65,7 @@ public final class GXHTMLFilter {
     private static final Pattern P_STRAY_LEFT_ARROW = Pattern.compile("<([^>]*?)(?=<|$)");
     private static final Pattern P_STRAY_RIGHT_ARROW = Pattern.compile("(^|>)([^<]*?)(?=>)");
     private static final Pattern P_AMP = Pattern.compile("&");
-    private static final Pattern P_QUOTE = Pattern.compile("<");
+    private static final Pattern P_QUOTE = Pattern.compile("\"");
     private static final Pattern P_LEFT_ARROW = Pattern.compile("<");
     private static final Pattern P_RIGHT_ARROW = Pattern.compile(">");
     private static final Pattern P_BOTH_ARROWS = Pattern.compile("<>");
@@ -437,7 +437,7 @@ public final class GXHTMLFilter {
                 }
                 return "<" + name + params + ending + ">";
             } else {
-                return "";
+                return escapeUnsafeMarkup(s);
             }
         }
 
@@ -447,7 +447,21 @@ public final class GXHTMLFilter {
             return "<" + m.group() + ">";
         }
 
-        return "";
+        return escapeUnsafeMarkup(s);
+    }
+
+    /**
+     * Renders a non-whitelisted tag body or a non-tag "&lt;...&gt;" fragment as inert text.
+     *
+     * <p>Previously such fragments were dropped entirely, which removed legitimate business text
+     * (for example {@code "5 < 6 and 7 > 6"}). Escaping keeps the payload non-executable while
+     * preserving the information, so sanitizing no longer mutates plain text into empty output.</p>
+     *
+     * @param tagBody raw text between the angle brackets, never {@code null}
+     * @return escaped markup fragment delimited by entity encoded angle brackets
+     */
+    private static String escapeUnsafeMarkup(final String tagBody) {
+        return "&lt;" + htmlSpecialChars(tagBody == null ? "" : tagBody) + "&gt;";
     }
 
     private String processParamProtocol(String s) {

@@ -42,7 +42,7 @@ class GXFileUploadServiceImplTest {
             assertTrue(filename.endsWith(".txt"));
             assertTrue(Files.exists(tempDir.resolve("docs").resolve(filename)));
             assertEquals("hello", Files.readString(tempDir.resolve("docs").resolve(filename)));
-            assertEquals(tempDir.resolve("docs").toAbsolutePath().toString(), service.getStoragePath());
+            assertEquals(tempDir.toAbsolutePath().toString(), service.getStoragePath());
         }
     }
 
@@ -79,10 +79,11 @@ class GXFileUploadServiceImplTest {
             Path storedFile = tempDir.resolve("docs").resolve(filename);
 
             assertTrue(Files.exists(storedFile));
-            assertTrue(service.deleteFile(filename));
+            assertTrue(service.deleteFile("docs/" + filename));
             assertFalse(Files.exists(storedFile));
-            assertTrue(service.deleteFile(filename));
+            assertTrue(service.deleteFile("docs/" + filename));
             assertThrows(GXBusinessException.class, () -> service.deleteFile("../" + filename));
+            assertThrows(GXBusinessException.class, () -> service.deleteFile("/" + filename));
             assertThrows(GXBusinessException.class, () -> service.deleteFile(""));
         }
     }

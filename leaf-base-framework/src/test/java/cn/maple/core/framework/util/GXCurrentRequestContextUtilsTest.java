@@ -177,6 +177,12 @@ class GXCurrentRequestContextUtilsTest {
     }
 
     @Test
+    void filterXssKeepsDateSeparatorsAndEscapesMarkupCharacters() {
+        assertEquals("2026/12/14", GXCurrentRequestContextUtils.filterXSS("2026/12/14"));
+        assertEquals("a&amp;b&lt;c", GXCurrentRequestContextUtils.filterXSS("a&b<c"));
+    }
+
+    @Test
     void safeHeaderRejectsInvalidValue() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("X-Test", "select * from users");

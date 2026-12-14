@@ -1,5 +1,6 @@
 package cn.maple.core.framework.audit;
 
+import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.core.framework.service.GXRequestBodyAdviceService;
 import cn.maple.core.framework.service.impl.GXDynamicCallMethodServiceImpl;
 import cn.maple.core.framework.service.impl.GXFileUploadServiceImpl;
@@ -13,15 +14,15 @@ import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.mock.web.MockHttpServletRequest;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -39,21 +40,21 @@ class GXSecurityBoundaryAuditTest {
     void decryptReturnsInputWhenCiphertextIsInvalid() {
         GXSensitiveFieldDeEncryptServiceImpl service = new GXSensitiveFieldDeEncryptServiceImpl();
 
-        String result = service.decryptAlgorithm("not-a-valid-ciphertext", null);
+        String result = service.decryptAlgorithm("not-a-valid-ciphertext", "1234567890123456");
 
         assertEquals("not-a-valid-ciphertext", result);
     }
 
     @Test
-    void encryptUsesHardcodedDefaultKeyDeterministically() {
+    void encryptRequiresConfiguredKeyInsteadOfHardcodedDefault() {
         GXSensitiveFieldDeEncryptServiceImpl service = new GXSensitiveFieldDeEncryptServiceImpl();
 
-        String first = service.encryptAlgorithm("13800000000", null);
-        String second = service.encryptAlgorithm("13800000000", null);
+        assertThrows(GXBusinessException.class, () -> service.encryptAlgorithm("13800000000", null));
 
-        assertNotNull(first);
-        assertTrue(first.length() > 0);
-        assertEquals(first, second);
+        String ciphertext = service.encryptAlgorithm("13800000000", "1234567890123456");
+        assertNotNull(ciphertext);
+        assertTrue(ciphertext.length() > 0);
+        assertEquals("13800000000", service.decryptAlgorithm(ciphertext, "1234567890123456"));
     }
 
     @Test
@@ -88,19 +89,16 @@ class GXSecurityBoundaryAuditTest {
     }
 
     @Test
-    void uploadStoragePathIsSharedInstanceState() throws Exception {
+    void uploadStoragePathIsDerivedFromConfigurationOnly() {
         GXFileUploadServiceImpl service = new GXFileUploadServiceImpl();
-        Field storagePathField = GXFileUploadServiceImpl.class.getDeclaredField("fileStoragePath");
-        storagePathField.setAccessible(true);
-        Path firstRequest = Paths.get("build/audit/request-a").toAbsolutePath();
-        Path secondRequest = Paths.get("build/audit/request-b").toAbsolutePath();
 
-        storagePathField.set(service, firstRequest);
-        String pathAfterFirstRequest = service.getStoragePath();
-        storagePathField.set(service, secondRequest);
+        String firstRead = service.getStoragePath();
+        String secondRead = service.getStoragePath();
 
-        assertEquals(firstRequest.toString(), pathAfterFirstRequest);
-        assertEquals(secondRequest.toString(), service.getStoragePath());
+        assertNotNull(firstRead);
+        assertEquals(firstRead, secondRead);
+        assertTrue(Arrays.stream(GXFileUploadServiceImpl.class.getDeclaredFields())
+                .noneMatch(field -> Path.class.equals(field.getType())));
     }
 
     static class PayloadTarget {

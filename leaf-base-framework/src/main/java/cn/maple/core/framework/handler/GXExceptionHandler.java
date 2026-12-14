@@ -44,9 +44,9 @@ import java.util.Objects;
 public class GXExceptionHandler {
     @ExceptionHandler(MismatchedInputException.class)
     public GXResultUtils<String> handleMismatchedInputException(MismatchedInputException e) {
-        log.error(e.getMessage(), e);
+        log.error("Request body could not be deserialized", e);
         exceptionNotify(e);
-        return GXResultUtils.ok(HttpStatus.HTTP_INTERNAL_ERROR, "参数错误!");
+        return GXResultUtils.error(HttpStatus.HTTP_INTERNAL_ERROR, "参数错误!");
     }
 
     @ExceptionHandler(GXBeanValidateException.class)
@@ -58,23 +58,24 @@ public class GXExceptionHandler {
 
     @ExceptionHandler(ClientAbortException.class)
     public GXResultUtils<String> handleClientAbortException(ClientAbortException e) {
-        log.error(e.getMessage(), e);
+        log.error("Client aborted the request", e);
         exceptionNotify(e);
-        return GXResultUtils.ok(HttpStatus.HTTP_INTERNAL_ERROR, "IO异常");
+        return GXResultUtils.error(HttpStatus.HTTP_INTERNAL_ERROR, "IO异常");
     }
 
     @ExceptionHandler(InvalidFormatException.class)
     public GXResultUtils<String> handleInvalidFormatException(InvalidFormatException e) {
-        log.error(e.getMessage(), e);
+        log.error("Request field could not be converted", e);
         String targetTypeSimpleName = e.getTargetType().getSimpleName();
         Object value = e.getValue();
         String[] msg = new String[]{""};
         e.getPath().forEach(path -> {
             String fieldName = path.getPropertyName();
-            msg[0] = CharSequenceUtil.format("{}字段的值{}为{}类型不能转换为{}类型,请提供正确的类型!", fieldName, value, value.getClass().getSimpleName(), targetTypeSimpleName);
+            String valueType = Objects.isNull(value) ? "null" : value.getClass().getSimpleName();
+            msg[0] = CharSequenceUtil.format("{}字段的值{}为{}类型不能转换为{}类型,请提供正确的类型!", fieldName, value, valueType, targetTypeSimpleName);
         });
         exceptionNotify(e);
-        return GXResultUtils.ok(HttpStatus.HTTP_INTERNAL_ERROR, msg[0]);
+        return GXResultUtils.error(HttpStatus.HTTP_INTERNAL_ERROR, msg[0]);
     }
 
     @ExceptionHandler(NoHandlerFoundException.class)
@@ -115,24 +116,17 @@ public class GXExceptionHandler {
 
     @ExceptionHandler(ValidationException.class)
     public GXResultUtils<Map<String, Object>> handleValidationException(ValidationException e) {
-        log.error(e.getMessage(), e);
+        log.error("Bean validation failed", e);
         HashMap<String, Object> hashMap = new HashMap<>();
-        if (e.getCause() != null) {
-            hashMap.put("msg", e.getCause().getMessage());
-        }
         exceptionNotify(e);
         return GXResultUtils.error(GXDefaultResultStatusCode.INTERNAL_SYSTEM_ERROR, hashMap);
     }
 
     @ExceptionHandler(MultipartException.class)
     public GXResultUtils<String> handleMultipartException(MultipartException e, RedirectAttributes redirectAttributes) {
-        log.error(e.getMessage(), e);
+        log.error("Multipart request handling failed", e);
         exceptionNotify(e);
-        String errMsg = "Internal Server Error!!!";
-        if (e.getCause() != null) {
-            errMsg = e.getCause().getMessage();
-        }
-        return GXResultUtils.error(HttpStatus.HTTP_INTERNAL_ERROR, errMsg);
+        return GXResultUtils.error(HttpStatus.HTTP_INTERNAL_ERROR, "文件上传处理失败");
     }
 
     @ExceptionHandler(GXTokenInvalidException.class)

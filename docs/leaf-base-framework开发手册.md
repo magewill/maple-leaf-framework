@@ -76,8 +76,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.2.2 缓存注解
 
-- `@GXCacheable`：自定义缓存注解，用于方法结果缓存
-- `@GXCacheEvict`：自定义缓存清除注解，用于清除缓存
+- 本模块不提供缓存注解，仅提供 `CaffeineCacheManager` 装配与 `GXCaffeineCacheUtils` 工具；缓存注解（`@Cacheable` 等）由下游应用自行开启，见 4.4。
 
 #### 3.2.3 安全注解
 
@@ -119,25 +118,20 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 ### 3.6 API层定义
 
-### 3.7 切面编程 (AOP)
-
 ### 3.8 配置类
 
 本章节将详细介绍 `leaf-base-framework` 框架中 `config` 包下的核心配置类及其功能。
 
 #### 3.8.1 `GXAsyncConfig`
 
-- **功能**: Spring异步任务线程池配置。
-- **描述**: 实现 `AsyncConfigurer` 接口，为 `@Async` 注解提供默认的线程池配置。线程池参数经过优化，可以应对高负载场景，防止线程池饱和导致系统不稳定。
+- **功能**: `@Async` 默认执行器配置。
+- **描述**: 实现 `AsyncConfigurer` 接口，返回一个启用虚拟线程的 `SimpleAsyncTaskExecutor`（线程名前缀 `maple-async-vt-`）。
 - **主要特性**:
-    - 动态线程池大小：根据CPU核心数自动调整线程池大小，支持通过配置文件覆盖默认配置。
-    - 智能拒绝策略：根据系统负载动态选择拒绝策略，保护系统稳定性。
-    - 完善的异常处理：捕获并记录所有异步任务异常，提供详细的诊断信息。
-    - 任务执行监控：监控长时间运行的任务和超时任务，便于性能分析和问题排查。
-    - 优雅关闭：确保应用关闭时所有任务都能完成，避免数据不一致。
-    - 线程池预热：预先创建核心线程，避免首次任务执行延迟。
-    - 自动资源释放：非核心线程在空闲时自动释放，减少资源占用。
-- **使用方法**: 通过 `@EnableAsync` 注解启用异步支持，在需要异步执行的方法上添加 `@Async` 注解即可。可以通过配置文件 `maple.framework.async.*` 相关属性进行自定义配置。
+    - 虚拟线程执行任务，不占用平台线程数。
+    - 通过 `TaskDecorator` 复用 `GXMdcThreadUtils`，把提交线程的 MDC/TraceId 传播到异步任务，任务结束恢复原上下文。
+    - 异常经 `GXAsyncUncaughtExceptionHandler` 记录并通知。
+- **未提供的能力**: 固定并发上限、队列长度配置、线程池预热与动态扩缩容。`SimpleAsyncTaskExecutor` 不设并发上限，批量提交 `@Async` 任务时并发度随提交量增长，需要限流的场景请自行使用 `GXMdcWrapperThreadPoolTaskExecutor` 或 `GXConcurrentToolsUtils`。
+- **使用方法**: 通过 `@EnableAsync` 注解启用异步支持，在需要异步执行的方法上添加 `@Async` 注解即可；无 `maple.framework.async.*` 配置项。
 
 #### 3.8.2 `GXCORSConfig`
 
@@ -165,17 +159,20 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - `RequestContextFilter`: 用于在子线程中获取上下文对象。可以将当前请求的上下文对象存储在线程本地变量中。
     - `ServletRequestPathFilter`: 用于在子线程中获取请求路径。可以将当前请求的路径存储在线程本地变量中。
     - `CommonsRequestLoggingFilter`: 用于记录请求日志，会将请求的详细信息记录到日志中。
+- **XSS 报文边界**:
+    - `maple.framework.web.filter.xss-filter.max-filtered-body-size`（默认 2097152，即 2MB）：声明长度不超过该值的 JSON 报文才会被整包缓存并逐值消毒；超过该值但未超过 `max-request-size` 的报文直接透传、不做消毒，避免内存放大。
+    - `maple.framework.web.filter.xss-filter.max-request-size`（默认 52428800，即 50MB）：硬上限，超过直接返回 413。
+    - 改写后 `Content-Length` 头与 `getContentLength()` 保持一致；原始请求无该头（chunked）时继续无头。
 - **使用方法**: 过滤器默认启用或根据配置文件 `maple.framework.web.filter.*.enabled` 属性进行配置。
 
 #### 3.8.5 `GXFrameworkConfig`
 
 - **功能**: 框架核心配置。
-- **描述**: 提供自定义JSON序列化处理（特别是对null值的处理策略）、Bean验证配置（支持快速失败模式）和组件自动扫描配置。
+- **描述**: 提供自定义JSON序列化处理（特别是对null值的处理策略）和Bean验证配置。
 - **主要特性**:
-    - `ObjectMapper` 自定义: 自定义null值处理策略，根据字段类型返回不同的默认值；忽略未知属性，提高反序列化的健壮性；允许序列化空Bean对象。
-    - `LocalValidatorFactoryBean` 配置: 支持Bean验证的快速失败模式，在发现第一个验证错误后立即停止。
-    - `@ComponentScan("cn.maple")`: 自动扫描 `cn.maple` 包下的组件。
-- **使用方法**: 框架自动加载该配置。
+    - `JsonMapperBuilderCustomizer`: 自定义null值处理策略，根据字段类型返回不同的默认值；忽略未知属性，提高反序列化的健壮性；允许序列化空Bean对象。
+    - `LocalValidatorFactoryBean` 配置: 支持Bean验证的快速失败模式（`maple.framework.validator.fail-fast`），在发现第一个验证错误后立即停止。
+- **装配方式**: 该模块只通过 `AutoConfiguration.imports` 注册 `GXFrameworkConfig`，不做组件扫描；`config` 包下其余 `@Configuration`/`@Component` 类需由下游工程的组件扫描覆盖 `cn.maple` 后才生效。
 
 #### 3.8.6 `aware` 包
 
@@ -196,12 +193,13 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 - **`GXCachingConfigurerSupport`**: 解决多CacheManager配置的支持类。实现 `CachingConfigurer` 接口，用于自定义Spring缓存的配置。
     - **默认CacheManager**: 提供默认的 `CaffeineCacheManager` 作为缓存管理器。
-    - **自定义错误处理器**: 提供 `LoggingCacheErrorHandler`，增强日志记录能力，记录缓存操作（获取、写入、驱逐、清空）中发生的异常，但不会阻止异常传播。
+    - **自定义错误处理器**: 提供 `LoggingCacheErrorHandler`，记录缓存操作（获取、写入、驱逐、清空）中发生的异常；该处理器只记录不重抛，缓存异常不会传播到调用方。
+    - **前置条件**: 本模块不声明 `@EnableCaching`，Spring 的缓存注解拦截由下游应用开启；未开启时 `CaffeineCacheManager` 与错误处理器均不参与方法调用。
 
 #### 3.8.9 `web` 包
 
-- **`GXBaseWebConfig`**: Web基础配置类。提供Web应用的基础配置，例如注册 `GXBaseRequestLoggingFilter`。
-    - **`GXBaseRequestLoggingFilter`**: 请求日志记录过滤器，用于记录HTTP请求的详细信息，如URL、请求头、请求参数、请求体等，便于调试和问题排查。该过滤器是线程安全的。
+- **`GXBaseWebConfig`**: Web基础配置类，无条件注册 `GXBaseRequestLoggingFilter`。
+    - **`GXBaseRequestLoggingFilter`**: 继承 `AbstractRequestLoggingFilter`，`beforeRequest`/`afterRequest` 为空实现，**不记录** URL、请求头、参数或请求体；实际职责是解析/下发 `X-B3-TraceId` 并在请求结束时把 MDC 恢复到请求开始前的快照。
 
 ### 3.7 切面编程 (AOP)
 
@@ -216,30 +214,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - 日志记录过程中的异常会被捕获并记录，不影响主业务流程。
 - **依赖**：需要 `GXBusinessLogService` 的实现来获取用户名和保存日志。
 
-#### 3.7.2 缓存清除切面 (`GXCacheEvictAspect`)
-
-- **功能**：拦截标记了 `@GXCacheEvict` 注解的方法，在方法成功执行后清除指定的缓存。
-- **特点**：
-    - 线程安全，使用分布式锁（依赖 `GXBaseCacheLockService`）确保缓存清除的原子性。
-    - 支持动态生成缓存键，可引用方法参数及其属性。
-    - 如果未指定 `cacheKey`，默认使用 `类名:方法名` 作为缓存键。
-    - 目标类需要实现 `evictCacheData(String cacheKey, Object... args)` 方法来执行实际的缓存清除操作。
-    - 只有当方法执行成功且返回结果不为null时才会触发缓存清除。
-    - 缓存清除异常不影响主业务流程。
-
-#### 3.7.3 缓存读取切面 (`GXCacheableAspect`)
-
-- **功能**：拦截标记了 `@GXCacheable` 注解的方法，实现方法返回值的缓存。
-- **特点**：
-    - 线程安全。
-    - 在方法执行前检查缓存，若命中则直接返回缓存数据，否则执行方法并将结果存入缓存。
-    - 支持动态生成缓存键，可引用方法参数及其属性。
-    - 如果未指定 `cacheKey`，默认使用 `类名:方法名` 作为缓存键。
-    - 目标类需要实现 `getDataFromCache(String cacheKey, Object... args)` 方法从缓存获取数据，以及 `setCacheData(String cacheKey, Object result, Object... args)` 方法将数据存入缓存。
-    - 支持通过 `@GXCacheable` 的 `retType` 和 `methodName` 属性对缓存结果进行类型转换。
-    - 缓存操作异常不影响主业务流程。
-
-#### 3.7.4 方法耗时监控切面 (`GXStopWatchAspect`)
+#### 3.7.2 方法耗时监控切面 (`GXStopWatchAspect`)
 
 - **功能**：拦截标记了 `@GXStopWatch` 注解的方法或类中的所有方法，监控其执行时间。
 - **特点**：
@@ -248,7 +223,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - 通过 `@Order(Ordered.HIGHEST_PRECEDENCE)` 确保切面最先执行，以准确测量方法耗时。
     - 目标方法异常不会被吞噬。
 
-#### 3.7.5 请求参数验证切面 (`GXValidateRequestParamAspect`)
+#### 3.7.3 请求参数验证切面 (`GXValidateRequestParamAspect`)
 
 - **功能**：拦截标记了 `@GetMapping` 注解的方法，自动对请求参数进行JSR 303/JSR 380 (Bean Validation) 验证。
 - **特点**：
@@ -336,7 +311,7 @@ String userInfoKey = cacheKeysUtils.getCacheKey("user.info", userId.toString());
 String defaultKey = cacheKeysUtils.getCacheKey("unknown.config", "someValue"); // 生成: maple:default:someValue (如果 unknown.config 未配置)
 ```
 
-**GXCaffeineCacheUtils 示例 (通常与 `@GXCacheable` 等注解配合使用，直接使用场景较少)：**
+**GXCaffeineCacheUtils 示例（独立于 Spring 缓存抽象，可直接按配置名获取缓存实例）：**
 
 ```java
 // 假设 GXCaffeineCacheUtils 已经通过 Spring 注入
@@ -614,7 +589,7 @@ public class MdcAsyncExample {
 }
 ```
 
-### 4.3 使用缓存注解
+### 4.3 使用 Spring 上下文工具（GXSpringContextUtils）
 
 ```java
 // 1. 获取指定类型的Bean
@@ -648,27 +623,31 @@ notificationServices.forEach((name, service) -> {
 });
 ```
 
-### 4.3 使用缓存注解
+### 4.4 使用缓存（Caffeine）
+
+本模块只装配 `CaffeineCacheManager` 与 Caffeine 工具类，**不提供** `@GXCacheable` / `@GXCacheEvict` 注解，也不声明 `@EnableCaching`。
 
 ```java
-@Service
-public class UserServiceImpl implements UserService {
-    
-    @Override
-    @GXCacheable(name = "user", key = "#id", expire = 3600)
-    public UserEntity getById(Long id) {
-        return userMapper.selectById(id);
-    }
-    
-    @Override
-    @GXCacheEvict(name = "user", key = "#user.id")
-    public boolean updateUser(UserEntity user) {
-        return userMapper.updateById(user) > 0;
+// 1. 直接使用 Caffeine 工具（无需开启缓存注解）
+Cache<String, Object> cache = GXCaffeineCacheUtils.getCaffeineCache("biz-cache-spec");
+cache.put("user:1", user);
+
+// 2. 使用 Spring 缓存注解：由下游应用自行声明 @EnableCaching 与 KeyGenerator
+@Configuration
+@EnableCaching
+public class CacheConfig {
+    @Bean
+    public KeyGenerator businessKeyGenerator() {
+        return (target, method, params) -> method.getDeclaringClass().getName() + ":" + method.getName() + ":" + Arrays.toString(params);
     }
 }
+
+// 3. 缓存名必须在 caffeine-cache-config.yml 中预注册，或使用 5 个默认缓存名之一
+//    （FRAMEWORK-CACHE、__DEFAULT__、UNIVERSAL-CACHE、BIZ-BACKEND-APP-CACHE、BIZ-FRONTEND-APP-CACHE）；
+//    未注册且未开启动态创建时 getCache 返回 null。
 ```
 
-### 4.4 使用权限注解
+### 4.5 使用权限注解
 
 ```java
 @RestController
@@ -699,7 +678,7 @@ public class UserController implements GXBaseController{
 }
 ```
 
-### 4.5 使用业务日志注解
+### 4.6 使用业务日志注解
 
 ```java
 @Service
@@ -721,7 +700,7 @@ public class UserServiceImpl implements UserService {
 }
 ```
 
-### 4.6 使用计时注解
+### 4.7 使用计时注解
 
 ```java
 @Service
@@ -736,7 +715,7 @@ public class ComplexServiceImpl implements ComplexService {
 }
 ```
 
-### 4.7 使用敏感数据注解
+### 4.8 使用敏感数据注解
 
 ```java
 @Data
@@ -756,7 +735,7 @@ public class UserDTO {
 }
 ```
 
-### 4.8 使用事件机制
+### 4.9 使用事件机制
 
 ```java
 // 发布事件
@@ -775,7 +754,7 @@ public class UserEventListener {
 }
 ```
 
-### 4.9 使用忽略登录拦截注解
+### 4.10 使用忽略登录拦截注解
 
 `@GXIgnoreLoginIntercept` 注解可以用于方法或类级别，标记后该接口或该控制器下的所有接口将跳过登录验证。
 
@@ -817,7 +796,7 @@ public class PublicController implements GXBaseController {
 }
 ```
 
-### 4.10 使用Feign请求头注解
+### 4.11 使用Feign请求头注解
 
 `@GXFeignHeader` 注解用于 Feign 客户端接口的方法上，可以指定需要从当前请求透传到目标服务的 HTTP 请求头。
 
@@ -971,14 +950,15 @@ public class Application implements ApplicationContextAware {
 }
 ```
 
-### 6.2 缓存注解不生效
+### 6.2 缓存不生效
 
-**问题**：使用`@GXCacheable`和`@GXCacheEvict`注解但缓存不生效。
+**问题**：使用 Spring `@Cacheable` 但缓存不生效，或 `cacheManager.getCache("xxx")` 返回 `null`。
 
 **解决方案**：
-1. 确保启用了框架的缓存支持
-2. 检查缓存名称和键是否正确设置
-3. 确保方法是通过Spring代理调用的，而不是内部调用
+1. 本模块不声明 `@EnableCaching`，需下游应用自行开启缓存注解拦截
+2. 缓存名必须在 `caffeine-cache-config.yml` 中预注册，或使用内置默认缓存名；模块关闭了动态创建，未注册的名字会返回 `null`
+3. 未配置 `KeyGenerator` 时同一缓存名下不同方法、相同参数会共用同一个 key，建议按业务自定义 `KeyGenerator`
+4. 确保方法是通过 Spring 代理调用的，而不是内部调用
 
 ### 6.3 权限注解不生效
 

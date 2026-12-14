@@ -34,6 +34,8 @@ public class GXXssFilter implements Filter {
                 return;
             }
             throw e;
+        } finally {
+            GXXssHttpServletRequestWrapper.clearFilterThreadLocal();
         }
     }
 

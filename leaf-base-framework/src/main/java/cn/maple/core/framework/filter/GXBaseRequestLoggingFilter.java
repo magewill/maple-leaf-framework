@@ -7,9 +7,11 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotNull;
+import org.slf4j.MDC;
 import org.springframework.web.filter.AbstractRequestLoggingFilter;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.Optional;
 
 public class GXBaseRequestLoggingFilter extends AbstractRequestLoggingFilter {
@@ -23,6 +25,7 @@ public class GXBaseRequestLoggingFilter extends AbstractRequestLoggingFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+        Map<String, String> originalContext = MDC.getCopyOfContextMap();
         String originalTraceId = GXTraceIdContextUtils.getNullableTraceId();
         String traceId = resolveTraceId(request, originalTraceId);
         GXTraceIdContextUtils.putTraceId(traceId);
@@ -39,7 +42,20 @@ public class GXBaseRequestLoggingFilter extends AbstractRequestLoggingFilter {
         try {
             super.doFilterInternal(request, response, filterChain);
         } finally {
-            GXTraceIdContextUtils.restoreTraceId(originalTraceId);
+            restoreMdcContext(originalContext);
+        }
+    }
+
+    /**
+     * Restores the MDC exactly as it was before the request, so a reused container thread
+     * never leaks context keys written by the request being finished.
+     *
+     * @param originalContext snapshot taken before the request started, {@code null} when the MDC was empty
+     */
+    private void restoreMdcContext(Map<String, String> originalContext) {
+        MDC.clear();
+        if (originalContext != null) {
+            MDC.setContextMap(originalContext);
         }
     }
 

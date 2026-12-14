@@ -28,8 +28,6 @@ import java.util.concurrent.ThreadLocalRandom;
 public class GXFileUploadServiceImpl implements GXFileUploadService {
     private static final String DEFAULT_STORAGE_PATH = "./Uploads/files";
 
-    private volatile Path fileStoragePath;
-
     @Override
     public String upload(String relativePath, MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -42,7 +40,6 @@ public class GXFileUploadServiceImpl implements GXFileUploadService {
         } catch (IOException ex) {
             throw new GXBusinessException("Failed to save file", ex);
         }
-        fileStoragePath = storageDirectory;
         return destinationFile.getFileName().toString();
     }
 
@@ -58,13 +55,12 @@ public class GXFileUploadServiceImpl implements GXFileUploadService {
         } catch (IOException ex) {
             throw new GXBusinessException("Failed to save file", ex);
         }
-        fileStoragePath = storageDirectory;
         return destinationFile.getFileName().toString();
     }
 
     @Override
     public String getStoragePath() {
-        return fileStoragePath != null ? fileStoragePath.toAbsolutePath().toString() : null;
+        return resolveStorageRoot().toString();
     }
 
     @Override
@@ -72,13 +68,13 @@ public class GXFileUploadServiceImpl implements GXFileUploadService {
         if (CharSequenceUtil.isBlank(filename)) {
             throw new GXBusinessException("File name must not be blank");
         }
-        if (filename.contains("..") || filename.contains("/") || filename.contains("\\") || filename.contains(":")) {
+        if (filename.contains("..") || filename.startsWith("/") || filename.startsWith("\\") || filename.contains(":")) {
             throw new GXBusinessException("File name contains unsafe path characters: " + filename);
         }
 
-        Path storageDirectory = fileStoragePath != null ? fileStoragePath : resolveStorageDirectory(null);
-        Path destinationFile = storageDirectory.resolve(filename).normalize().toAbsolutePath();
-        if (!destinationFile.getParent().equals(storageDirectory.toAbsolutePath())) {
+        Path storageRoot = resolveStorageRoot();
+        Path destinationFile = storageRoot.resolve(filename).normalize().toAbsolutePath();
+        if (!destinationFile.startsWith(storageRoot) || destinationFile.equals(storageRoot)) {
             throw new GXBusinessException("File delete path is outside storage directory");
         }
 
@@ -107,7 +103,7 @@ public class GXFileUploadServiceImpl implements GXFileUploadService {
     }
 
     private Path resolveStorageDirectory(String relativePath) {
-        Path rootPath = Paths.get(getStorageRoot()).normalize().toAbsolutePath();
+        Path rootPath = resolveStorageRoot();
         Path storageDirectory = CharSequenceUtil.isBlank(relativePath)
                 ? rootPath
                 : rootPath.resolve(validateRelativePath(relativePath)).normalize().toAbsolutePath();
@@ -126,6 +122,10 @@ public class GXFileUploadServiceImpl implements GXFileUploadService {
             log.error("Failed to create storage directory: {}", storageDirectory, e);
             throw new GXBusinessException(CharSequenceUtil.format("Failed to create storage directory: {}", storageDirectory), e);
         }
+    }
+
+    private Path resolveStorageRoot() {
+        return Paths.get(getStorageRoot()).normalize().toAbsolutePath();
     }
 
     private String getStorageRoot() {

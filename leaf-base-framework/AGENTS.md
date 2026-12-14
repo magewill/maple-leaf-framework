@@ -37,15 +37,21 @@
 5. 配置类应保持可读、可覆盖、可观测，避免硬编码环境值。
 6. 禁止提交真实密钥、令牌、生产地址或密码。
 
-### 当前实现边界（2026-10-22 审查登记）
+### 当前实现边界（2026-12-14 更新）
 
 以下为审查确认的现状。新增代码不得假设相反的行为；修复落地后必须同步本节，并在 `../specs/005-framework` 记录。
 
-1. `@Async` 使用 `GXAsyncConfig#getAsyncExecutor` 返回的 `SimpleAsyncTaskExecutor`（虚拟线程），**未接入** `GXMdcWrapper*` 或 `TaskDecorator`，MDC/TraceId 不会自动传播。
-2. `GXBaseRequestLoggingFilter` 在请求结束时只恢复 `X-B3-TraceId` 一个键，其它 MDC 键不会清理；业务代码自行写入 MDC 时必须在自己的 `finally` 中清理。
-3. `GXMdcWrapperForkJoinPool` 仅包装 `execute` / `submit(Runnable|Callable)` / `invokeAll`；`submit(ForkJoinTask)` 与 `invoke(ForkJoinTask)` 不传播上下文。
+1. `@Async` 使用 `GXAsyncConfig#getAsyncExecutor` 返回的 `SimpleAsyncTaskExecutor`（虚拟线程），已通过 `TaskDecorator` 复用 `GXMdcThreadUtils` 传播 MDC/TraceId；**未设置并发上限**，批量提交时并发度随提交量增长，需要限流请改用 `GXMdcWrapperThreadPoolTaskExecutor` 或 `GXConcurrentToolsUtils`。
+2. `GXBaseRequestLoggingFilter` 在请求进入时快照整个 MDC，请求结束时 `MDC.clear()` 后按快照恢复；请求内写入的其它 MDC 键会随请求一起清理。
+3. `GXMdcWrapperForkJoinPool` 仅包装 `execute` / `submit(Runnable|Callable)` / `invokeAll`；`submit(ForkJoinTask)` 与 `invoke(ForkJoinTask)` 不传播上下文。三个 `GXMdcWrapper*` 在模块内仍无 Bean 装配点，需下游显式使用。
 4. `GXDynamicCallMethodServiceImpl#call(String, ...)` 不校验类名前缀，白名单只在 `GXParseDynamicCallParamServiceImpl` 一侧生效。
 5. 事件载荷快照仅覆盖 `Map` / `Collection` / `Set` / 数组 / `Date` / `Calendar`；自定义对象按引用传递，订阅方需自行保证不可变。
+6. XSS 消毒（`GXHTMLFilter`）：白名单内标签保留（属性按白名单过滤、协议做白名单校验），白名单外标签与不构成标签的 `<...>` 片段**转义保留**而非删除，文本不再丢失；JSON 明文值会被实体化，下游按字面匹配历史数据时需兼容实体形态。无法解析的 JSON 报文原样透传（不做字符串级改写），请求头仅在含 `<`/`>` 时转义。
+7. 敏感字段加解密失败时**原样返回入参**并输出 ERROR 日志（用于兼容历史明文数据）；`common.sensitive.data.key` 无默认值，未配置时抛 `GXBusinessException`。
+8. 上传服务无实例状态：`getStoragePath()` 返回配置的存储根目录，`deleteFile` 以根目录为基准解析（子目录文件需传入 `dir/name` 形式的相对路径）。
+9. 缓存：模块装配 `CaffeineCacheManager` 但**不声明** `@EnableCaching`、不提供 `KeyGenerator`；未注册的缓存名在关闭动态创建的前提下 `getCache` 返回 `null`。
+10. `GXXssHttpServletRequestWrapper`：声明长度 ≤ `xss-filter.max-filtered-body-size`（默认 2MB）的 JSON 报文才整包缓存并逐值消毒，超过阈值直接透传、不缓存；`chunked`（长度未知）不受阈值保护，仅由 `max-request-size` 约束。改写后 `Content-Length` 头与 `getContentLength()` 一致（原请求无该头则仍无头）。JSON 字段名不做过滤，数字会被重新渲染（`1e2`→`100`），转义非幂等。`HTML_FILTER` 为 `ThreadLocal`，由 `GXXssFilter` 在请求结束（含异常路径）回收。
+10. 限流结构为 Caffeine 缓存（`expireAfterAccess=60s`、`maximumSize=100000`），不再是无界静态 Map。
 
 ## 测试要求
 

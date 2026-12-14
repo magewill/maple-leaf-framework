@@ -1,50 +1,10 @@
 {
   "properties": [
     {
-      "name": "eth-enable",
-      "type": "java.lang.String",
-      "description": "Description for eth-enable."
-    },
-    {
-      "name": "sms-provider",
-      "type": "java.lang.String",
-      "description": "Description for sms-provider."
-    },
-    {
-      "name": "spring.redis.open",
-      "type": "java.lang.String",
-      "description": "Description for spring.redis.open."
-    },
-    {
-      "name": "enable-rabbitmq-rpc",
-      "type": "java.lang.String",
-      "description": "Description for enable-rabbitmq-rpc."
-    },
-    {
-      "name": "enable-rabbitmq",
-      "type": "java.lang.String",
-      "description": "Description for enable-rabbitmq."
-    },
-    {
-      "name": "enable-quartz",
-      "type": "java.lang.String",
-      "description": "Description for enable-quartz."
-    },
-    {
-      "name": "use-camel-case-mapping",
-      "type": "java.lang.String",
-      "description": "Description for use-camel-case-mapping."
-    },
-    {
-      "name": "enable-fileupload-progress",
-      "type": "java.lang.String",
-      "description": "Description for enable-fileupload-progress."
-    },
-    {
       "defaultValue": false,
       "name": "maple.framework.enable.file-upload",
       "type": "java.lang.Boolean",
-      "description": "Enable Maple Framework file upload."
+      "description": "Enable Maple Framework file upload service."
     },
     {
       "defaultValue": false,
@@ -69,6 +29,168 @@
       "name": "maple.framework.mybatis.sql.auto-underline-field-enabled",
       "type": "java.lang.Boolean",
       "description": "In custom SQL, whether to automatically change fields to underscores."
+    },
+    {
+      "defaultValue": true,
+      "name": "maple.framework.validator.fail-fast",
+      "type": "java.lang.Boolean",
+      "description": "Stop bean validation at the first violation."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.web.advice.capture-all-request-bodies",
+      "type": "java.lang.Boolean",
+      "description": "Store the serialized request body of every handler in the JSON_REQUEST_BODY request attribute."
+    },
+    {
+      "defaultValue": true,
+      "name": "maple.framework.web.filter.xss-filter.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Register the XSS sanitizing request wrapper filter."
+    },
+    {
+      "defaultValue": 52428800,
+      "name": "maple.framework.web.filter.xss-filter.max-request-size",
+      "type": "java.lang.Integer",
+      "description": "Maximum JSON request body size in bytes buffered by the XSS wrapper; larger bodies are rejected."
+    },
+    {
+      "defaultValue": 2097152,
+      "name": "maple.framework.web.filter.xss-filter.max-filtered-body-size",
+      "type": "java.lang.Integer",
+      "description": "JSON bodies above this size bypass XSS sanitizing and stream through unfiltered."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.web.filter.request-context-filter.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Register the Spring RequestContextFilter."
+    },
+    {
+      "defaultValue": true,
+      "name": "maple.framework.web.filter.request-context-filter.thread-context-inheritable",
+      "type": "java.lang.Boolean",
+      "description": "Let child threads inherit the request context when the RequestContextFilter is registered."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.web.filter.servlet-request-path-filter.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Register the Spring ServletRequestPathFilter."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.web.filter.commons-request-logging-filter.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Register the Spring CommonsRequestLoggingFilter."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.jackson.null_number_convertor_zero",
+      "type": "java.lang.Boolean",
+      "description": "Serialize null Number fields as 0 instead of null."
+    },
+    {
+      "defaultValue": false,
+      "name": "maple.framework.jackson.null_number_convertor_false",
+      "type": "java.lang.Boolean",
+      "description": "Serialize null Boolean fields as false instead of null."
+    },
+    {
+      "defaultValue": false,
+      "name": "cors.allow.credentials",
+      "type": "java.lang.Boolean",
+      "description": "Allow credentials in CORS responses; must not be combined with origin '*'."
+    },
+    {
+      "defaultValue": "*",
+      "name": "cors.allow.origins",
+      "type": "java.lang.String",
+      "description": "Comma separated CORS allowed origins."
+    },
+    {
+      "defaultValue": "*",
+      "name": "cors.allow.methods",
+      "type": "java.lang.String",
+      "description": "Comma separated CORS allowed methods."
+    },
+    {
+      "defaultValue": "*",
+      "name": "cors.allow.headers",
+      "type": "java.lang.String",
+      "description": "Comma separated CORS allowed headers."
+    },
+    {
+      "defaultValue": 3600,
+      "name": "cors.max.age",
+      "type": "java.lang.Long",
+      "description": "CORS preflight cache duration in seconds."
+    },
+    {
+      "defaultValue": false,
+      "name": "cors.cookie.secure",
+      "type": "java.lang.Boolean",
+      "description": "Mark the UserData cookie as secure."
+    },
+    {
+      "name": "cors.cookie.secret",
+      "type": "java.lang.String",
+      "description": "Secret used to sign the UserData cookie; inject it from an environment variable. No default value is shipped."
+    },
+    {
+      "defaultValue": 300,
+      "name": "cors.cookie.duration",
+      "type": "java.lang.Integer",
+      "description": "Validity of the UserData cookie payload in seconds."
+    },
+    {
+      "name": "cors.cookie.virusId",
+      "type": "java.lang.String",
+      "description": "Value written into the UserData cookie; the cookie is omitted when blank."
+    },
+    {
+      "defaultValue": "./Uploads/files",
+      "name": "upload.depositPath",
+      "type": "java.lang.String",
+      "description": "Root directory used by the file upload service."
+    },
+    {
+      "name": "common.sensitive.data.key",
+      "type": "java.lang.String",
+      "description": "AES key used by @GXSensitiveField; required when sensitive fields are used, no default is shipped."
+    },
+    {
+      "defaultValue": true,
+      "name": "maple.event.guava.virtual-threads.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Use virtual threads for the Guava asynchronous event bus."
+    },
+    {
+      "name": "maple.event.guava.virtual-threads.concurrency-limit",
+      "type": "java.lang.Integer",
+      "description": "Maximum concurrent tasks of the Guava asynchronous event bus; defaults to CPU cores multiplied by two."
+    },
+    {
+      "name": "bot.notification.exception",
+      "type": "java.lang.String",
+      "description": "Comma separated exception class names that must be reported by the bot notification service."
+    },
+    {
+      "defaultValue": false,
+      "name": "verify.deploy.environment",
+      "type": "java.lang.Boolean",
+      "description": "Enable the deployment environment verification interceptor."
+    },
+    {
+      "name": "db.in.limit.cnt",
+      "type": "java.lang.Integer",
+      "description": "Maximum number of items rendered into an IN or NOT IN condition; dialect specific defaults apply when unset."
+    },
+    {
+      "defaultValue": "0",
+      "name": "cache.enable",
+      "type": "java.lang.String",
+      "description": "Set to 1 to load the cache key mapping from cache-key.yml."
     }
   ]
 }

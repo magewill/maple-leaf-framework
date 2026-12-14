@@ -9,7 +9,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
+import java.lang.reflect.Field;
+
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -70,5 +74,27 @@ class GXXssFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(response).sendError(eq(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE), any(String.class));
+    }
+
+    @Test
+    void doFilterReleasesThreadLocalSanitizer() throws Exception {
+        HttpServletRequest probe = mock(HttpServletRequest.class);
+        when(probe.getParameter("probe")).thenReturn("<b>x</b>");
+        new GXXssHttpServletRequestWrapper(probe).getParameter("probe");
+        assertNotNull(threadLocalSanitizer());
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn(MediaType.TEXT_PLAIN_VALUE);
+
+        filter.doFilter(request, mock(ServletResponse.class), mock(FilterChain.class));
+
+        assertNull(threadLocalSanitizer());
+    }
+
+    private Object threadLocalSanitizer() throws Exception {
+        Field field = GXXssHttpServletRequestWrapper.class.getDeclaredField("HTML_FILTER");
+        field.setAccessible(true);
+        ThreadLocal<?> threadLocal = (ThreadLocal<?>) field.get(null);
+        return threadLocal.get();
     }
 }

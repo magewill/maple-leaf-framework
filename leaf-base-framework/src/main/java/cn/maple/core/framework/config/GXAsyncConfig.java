@@ -1,7 +1,9 @@
 package cn.maple.core.framework.config;
 
 import cn.maple.core.framework.handler.GXAsyncExceptionHandler;
+import cn.maple.core.framework.util.GXMdcThreadUtils;
 import lombok.extern.log4j.Log4j2;
+import org.slf4j.MDC;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
@@ -25,6 +27,7 @@ public class GXAsyncConfig implements AsyncConfigurer {
     public Executor getAsyncExecutor() {
         SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("maple-async-vt-");
         executor.setVirtualThreads(true);
+        executor.setTaskDecorator(runnable -> GXMdcThreadUtils.wrap(runnable, MDC.getCopyOfContextMap()));
         return executor;
     }
 

@@ -11,6 +11,8 @@ import cn.hutool.json.JSONUtil;
 import cn.maple.core.framework.constant.GXCommonConstant;
 import cn.maple.core.framework.constant.GXTokenConstant;
 import cn.maple.core.framework.exception.GXBusinessException;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -21,11 +23,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -97,9 +97,19 @@ public class GXCurrentRequestContextUtils {
     );
 
     private static final int MAX_REQUESTS_PER_MINUTE = 1000;
-    private static final ConcurrentMap<String, ConcurrentLinkedDeque<Long>> requestTimestamps = new ConcurrentHashMap<>();
-    private static final long CLEANUP_INTERVAL = 60000;
-    private static final AtomicLong lastCleanupTime = new AtomicLong(System.currentTimeMillis());
+    private static final long RATE_LIMIT_WINDOW_MILLIS = 60000L;
+    private static final long MAX_TRACKED_CLIENTS = 100_000L;
+    /**
+     * Per-client request timestamps inside the rate limit window.
+     *
+     * <p>Entries expire after one idle window and the registry has a hard size cap: the
+     * {@code clientId} comes from request input, so an unbounded map would let callers grow
+     * the framework's heap for as long as the process lives.</p>
+     */
+    private static final Cache<String, ConcurrentLinkedDeque<Long>> REQUEST_TIMESTAMPS = Caffeine.newBuilder()
+            .expireAfterAccess(Duration.ofMillis(RATE_LIMIT_WINDOW_MILLIS))
+            .maximumSize(MAX_TRACKED_CLIENTS)
+            .build();
 
     private GXCurrentRequestContextUtils() {
     }
@@ -613,9 +623,6 @@ public class GXCurrentRequestContextUtils {
                 case '\'':
                     encoded.append("&apos;");
                     break;
-                case '/':
-                    encoded.append("&#x2F;");
-                    break;
                 default:
                     encoded.append(c);
                     break;
@@ -633,27 +640,15 @@ public class GXCurrentRequestContextUtils {
         }
 
         long currentTime = System.currentTimeMillis();
-        long lastCleanup = lastCleanupTime.get();
-        if (currentTime - lastCleanup > CLEANUP_INTERVAL && lastCleanupTime.compareAndSet(lastCleanup, currentTime)) {
-            cleanupExpiredRecords(currentTime);
-        }
 
-        ConcurrentLinkedDeque<Long> timestamps = requestTimestamps.computeIfAbsent(clientId, k -> new ConcurrentLinkedDeque<>());
+        ConcurrentLinkedDeque<Long> timestamps = REQUEST_TIMESTAMPS.get(clientId, key -> new ConcurrentLinkedDeque<>());
 
-        long oneMinuteAgo = currentTime - 60000;
+        long oneMinuteAgo = currentTime - RATE_LIMIT_WINDOW_MILLIS;
         timestamps.removeIf(timestamp -> timestamp < oneMinuteAgo);
 
         timestamps.add(currentTime);
 
         return timestamps.size() > MAX_REQUESTS_PER_MINUTE;
-    }
-
-    private static void cleanupExpiredRecords(long currentTime) {
-        long oneMinuteAgo = currentTime - 60000;
-        requestTimestamps.entrySet().removeIf(entry -> {
-            entry.getValue().removeIf(timestamp -> timestamp < oneMinuteAgo);
-            return entry.getValue().isEmpty();
-        });
     }
 
     public static boolean isValidParameter(String param) {

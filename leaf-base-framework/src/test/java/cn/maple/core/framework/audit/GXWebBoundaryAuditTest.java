@@ -31,11 +31,12 @@ class GXWebBoundaryAuditTest {
         String rewritten = new String(wrapper.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
         assertTrue(rewritten.contains("a&amp;b"));
+        assertTrue(rewritten.contains("&lt;c"));
         assertFalse(rewritten.contains("<c"));
     }
 
     @Test
-    void contentLengthHeaderStaysStaleAfterRewrite() throws Exception {
+    void contentLengthHeaderMatchesRewrittenBody() throws Exception {
         String json = "{\"note\":\"a&b<c\"}";
         MockHttpServletRequest request = jsonRequest(json);
         int originalLength = json.getBytes(StandardCharsets.UTF_8).length;
@@ -43,18 +44,20 @@ class GXWebBoundaryAuditTest {
         GXXssHttpServletRequestWrapper wrapper = new GXXssHttpServletRequestWrapper(request);
 
         assertNotEquals(originalLength, wrapper.getContentLength());
-        assertEquals(String.valueOf(originalLength), wrapper.getHeader("Content-Length"));
+        assertEquals(String.valueOf(wrapper.getContentLength()), wrapper.getHeader("Content-Length"));
+        assertEquals(String.valueOf(wrapper.getContentLengthLong()), wrapper.getHeader("Content-Length"));
     }
 
     @Test
-    void multipartExceptionEchoesCauseMessage() {
+    void multipartExceptionHidesCauseMessage() {
         GXExceptionHandler handler = new GXExceptionHandler();
         MultipartException exception = new MultipartException(
                 "upload failed", new IllegalStateException("/srv/internal/upload-dir is not writable"));
 
         GXResultUtils<String> result = handler.handleMultipartException(exception, null);
 
-        assertEquals("/srv/internal/upload-dir is not writable", result.getMsg());
+        assertEquals("文件上传处理失败", result.getMsg());
+        assertFalse(result.getMsg().contains("/srv/internal"));
     }
 
     private MockHttpServletRequest jsonRequest(String json) {

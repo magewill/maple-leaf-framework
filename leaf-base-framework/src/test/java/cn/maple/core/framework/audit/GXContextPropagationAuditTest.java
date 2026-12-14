@@ -67,7 +67,7 @@ class GXContextPropagationAuditTest {
     }
 
     @Test
-    void asyncExecutorDoesNotPropagateTraceId() throws Exception {
+    void asyncExecutorPropagatesTraceId() throws Exception {
         GXTraceIdContextUtils.putTraceId("audit-async-trace");
         GXAsyncConfig config = new GXAsyncConfig(mock(ObjectProvider.class));
         Executor executor = config.getAsyncExecutor();
@@ -75,7 +75,7 @@ class GXContextPropagationAuditTest {
 
         executor.execute(() -> captured.complete(GXTraceIdContextUtils.getNullableTraceId()));
 
-        assertNull(captured.get(5, TimeUnit.SECONDS));
+        assertEquals("audit-async-trace", captured.get(5, TimeUnit.SECONDS));
     }
 
     @Test
@@ -104,7 +104,7 @@ class GXContextPropagationAuditTest {
     }
 
     @Test
-    void customMdcKeyLeaksAfterRequestFilterChain() throws Exception {
+    void customMdcKeyIsClearedAfterRequestFilterChain() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/audit/mdc");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain(new HttpServlet() {
@@ -116,7 +116,7 @@ class GXContextPropagationAuditTest {
 
         new GXBaseRequestLoggingFilter().doFilter(request, response, chain);
 
-        assertEquals("u-42", MDC.get(CUSTOM_MDC_KEY));
+        assertNull(MDC.get(CUSTOM_MDC_KEY));
         assertNull(MDC.get(GXTraceIdContextUtils.TRACE_ID_KEY));
     }
 
