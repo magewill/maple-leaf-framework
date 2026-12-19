@@ -20,7 +20,7 @@ public class GXMyBatisPlusUpdateFieldAspect {
         this.eventPublisher = eventPublisher;
     }
 
-    @Around("target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(* updateFieldByCondition(..))")
+    @Around("target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(* updateFieldByCondition(cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto, java.util.List))")
     public Object around(ProceedingJoinPoint point) throws Throwable {
         Object proceed = point.proceed();
         if (!GXMyBatisListenerAspectSupport.isSuccessfulResult(proceed)) {

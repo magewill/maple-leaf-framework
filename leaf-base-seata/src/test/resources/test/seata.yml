@@ -1,2 +1,3 @@
 seata:
   enabled: true
+  it-marker: local-source

@@ -6,12 +6,12 @@ import cn.hutool.core.lang.TypeReference;
 import cn.hutool.core.util.ObjectUtil;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerAspectSupport;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerEventPublisher;
+import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerMetrics;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
 import cn.maple.core.datasource.enums.GXModelEventNamingEnums;
 import cn.maple.core.framework.util.GXCommonUtils;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
+import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -37,14 +37,29 @@ import java.util.Set;
 
 @Aspect
 @Component
+@Slf4j
 public class GXMyBatisPlusSaveBatchEntityAspect {
     /**
      * Resolving the mapper type walks the generic hierarchy of the proxied service, which is too
-     * expensive to repeat on every batch write (FR-018/SC-003). The cache is bounded and keyed by
-     * the target class whose generic signature is immutable at runtime.
+     * expensive to repeat on every batch write (FR-018/SC-003). {@link ClassValue} keeps the result
+     * per target class without pinning unloaded classes, and resolution failures are isolated so they
+     * can never escape after a successful write.
      */
-    private static final Cache<Class<?>, Optional<Class<?>>> MAPPER_CLASS_CACHE =
-            Caffeine.newBuilder().maximumSize(2_048L).build();
+    private static final ClassValue<Optional<Class<?>>> MAPPER_CLASS_CACHE = new ClassValue<>() {
+        @Override
+        protected Optional<Class<?>> computeValue(Class<?> targetClass) {
+            try {
+                return Optional.ofNullable(resolveMapperClass(targetClass));
+            } catch (VirtualMachineError error) {
+                throw error;
+            } catch (Throwable throwable) {
+                GXMyBatisListenerMetrics.recordFailed();
+                log.error("Failed to resolve MyBatis mapper class for batch write: targetClass={}, reason={}",
+                        targetClass.getName(), throwable.getMessage(), throwable);
+                return Optional.empty();
+            }
+        }
+    };
 
     /**
      * Bound on the payload detachment walk. Values nested deeper keep the entity reference, so a
@@ -60,7 +75,15 @@ public class GXMyBatisPlusSaveBatchEntityAspect {
         this.eventPublisher = eventPublisher;
     }
 
-    @Around("target(com.baomidou.mybatisplus.spring.service.impl.ServiceImpl) && (execution(* saveBatch(..)) || execution(* saveOrUpdateBatch(..)))")
+    @Around("""
+            target(com.baomidou.mybatisplus.spring.service.impl.ServiceImpl)
+            && (
+                execution(* saveBatch(java.util.Collection))
+                || execution(* saveBatch(java.util.Collection, int))
+                || execution(* saveOrUpdateBatch(java.util.Collection))
+                || execution(* saveOrUpdateBatch(java.util.Collection, int))
+            )
+            """)
     public Object around(ProceedingJoinPoint point) throws Throwable {
         Object proceed = point.proceed();
         if (!GXMyBatisListenerAspectSupport.isSuccessfulResult(proceed)) {
@@ -131,19 +154,23 @@ public class GXMyBatisPlusSaveBatchEntityAspect {
     }
 
     private static @Nullable Object detachMutableValue(@Nullable Object value, DetachContext context, int depth) {
-        if (ObjectUtil.isNull(value)) {
-            return value;
+        if (value == null) {
+            return null;
+        }
+        Object copied = context.copies.get(value);
+        if (copied != null) {
+            return copied;
         }
         // Leaves are cheap to copy, so they are cloned even below the depth budget.
         if (value instanceof Date date) {
-            return date.clone();
+            Date copy = (Date) date.clone();
+            context.copies.put(value, copy);
+            return copy;
         }
         if (value instanceof Calendar calendar) {
-            return calendar.clone();
-        }
-        Object copied = context.copies.get(value);
-        if (ObjectUtil.isNotNull(copied)) {
-            return copied;
+            Calendar copy = (Calendar) calendar.clone();
+            context.copies.put(value, copy);
+            return copy;
         }
         if (depth > MAX_DETACH_DEPTH) {
             // Only a skipped container leaks an entity reference; a scalar at this depth is harmless.
@@ -161,7 +188,8 @@ public class GXMyBatisPlusSaveBatchEntityAspect {
         if (value instanceof Map<?, ?> map) {
             Map<Object, Object> copy = new LinkedHashMap<>(Math.max(16, map.size() * 2));
             context.copies.put(value, copy);
-            map.forEach((key, nested) -> copy.put(key, detachMutableValue(nested, context, depth + 1)));
+            map.forEach((key, nested) -> copy.put(detachMutableValue(key, context, depth + 1),
+                    detachMutableValue(nested, context, depth + 1)));
             return copy;
         }
         if (value instanceof Set<?> set) {
@@ -207,10 +235,20 @@ public class GXMyBatisPlusSaveBatchEntityAspect {
     }
 
     private void publishEvent(ProceedingJoinPoint point) {
-        Class<?> targetClass = AopUtils.getTargetClass(point.getTarget());
-        Class<?> mapperClass = MAPPER_CLASS_CACHE
-                .get(targetClass, type -> Optional.ofNullable(resolveMapperClass(type)))
-                .orElse(null);
+        if (!eventPublisher.isListenerEnabled()) {
+            return;
+        }
+        Class<?> mapperClass = null;
+        try {
+            mapperClass = MAPPER_CLASS_CACHE.get(AopUtils.getTargetClass(point.getTarget())).orElse(null);
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable throwable) {
+            // Resolution runs after the write already succeeded; isolate it like any other delivery
+            // failure instead of failing the business call (FR-006, AGENTS.md 关键行为 15).
+            GXMyBatisListenerMetrics.recordFailed();
+            log.error("Failed to resolve MyBatis mapper class for batch write: reason={}", throwable.getMessage(), throwable);
+        }
 
         Method invokedMethod = GXMyBatisListenerAspectSupport.invokedMethod(point);
         GXModelEventNamingEnums syncEvent;

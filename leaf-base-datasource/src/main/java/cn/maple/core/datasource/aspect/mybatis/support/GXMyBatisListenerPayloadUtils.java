@@ -17,11 +17,15 @@ import cn.maple.core.framework.dto.inner.field.GXUpdateField;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -69,6 +73,9 @@ public final class GXMyBatisListenerPayloadUtils {
             }
             String fieldExpression = condition.getFieldExpression();
             if (CharSequenceUtil.isBlank(fieldExpression)) {
+                // A condition without a field cannot be represented; dropping it silently would make
+                // the structured condition look complete when it is not (FR-009/FR-010).
+                addReason(degradeReasons, GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
                 continue;
             }
             String field = CharSequenceUtil.toCamelCase(fieldExpression);
@@ -139,25 +146,28 @@ public final class GXMyBatisListenerPayloadUtils {
     }
 
     /**
-     * Whether a payload value cannot be defensively copied, so keeping it retains a reference to
-     * caller-owned mutable state. Immutable leaves are never reported.
+     * Whether a payload value cannot be defensively copied by the event snapshot, so keeping it
+     * retains a reference to caller-owned mutable state. Only the exact immutable leaf types and the
+     * container/date types copied by {@code GXBaseEvent} are considered snapshotable; custom POJOs,
+     * mutable {@link CharSequence}/{@link Number} implementations and other leaves are not.
      */
     public static boolean isUnsnapshotable(@Nullable Object value) {
-        if (ObjectUtil.isNull(value)) {
+        if (value == null) {
             return false;
         }
-        if (value instanceof CharSequence || value instanceof Number || value instanceof Boolean
-                || value instanceof Character || value instanceof Enum<?> || value instanceof UUID
-                || value instanceof Temporal || value instanceof Date || value instanceof Calendar) {
+        if (isImmutableLeaf(value) || value instanceof Date || value instanceof Calendar
+                || value instanceof Map<?, ?> || value instanceof Collection<?> || value.getClass().isArray()) {
             return false;
         }
-        try {
-            return ObjectUtil.cloneIfPossible(value) == value;
-        } catch (RuntimeException exception) {
-            log.debug("Snapshot probe failed for value type {}; treating it as unsnapshotable",
-                    value.getClass().getName(), exception);
-            return true;
-        }
+        return true;
+    }
+
+    private static boolean isImmutableLeaf(Object value) {
+        return value instanceof String || value instanceof Boolean || value instanceof Character
+                || value instanceof Byte || value instanceof Short || value instanceof Integer
+                || value instanceof Long || value instanceof Float || value instanceof Double
+                || value instanceof BigInteger || value instanceof BigDecimal || value instanceof Enum<?>
+                || value instanceof UUID || value instanceof Temporal;
     }
 
     private static boolean appendRawCondition(GXConditionRaw rawCondition, List<String> rawConditions,
@@ -165,6 +175,8 @@ public final class GXMyBatisListenerPayloadUtils {
         try {
             String rendered = rawCondition.whereString();
             if (CharSequenceUtil.isBlank(rendered)) {
+                // A present raw condition must not disappear from the payload without a degrade marker.
+                addReason(degradeReasons, GXMyBatisListenerDegradeReasonEnums.RAW_CONDITION);
                 return false;
             }
             rawConditions.add(rendered);

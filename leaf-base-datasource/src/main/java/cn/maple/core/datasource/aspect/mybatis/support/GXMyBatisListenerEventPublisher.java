@@ -59,6 +59,7 @@ public class GXMyBatisListenerEventPublisher {
      * mapper is delivered again, and this bound stops the chain (spec edge case "递归触发").
      */
     public static final int MAX_DELIVERY_DEPTH = 5;
+    private static final Object TX_OPERATION_CONTEXT_KEY = new Object();
 
     private final GXMyBatisListenerConfigResolver resolver;
     private final GXMyBatisListenerProperties properties;
@@ -175,7 +176,7 @@ public class GXMyBatisListenerEventPublisher {
             recordResolutionFailure(invokedMethod, throwable);
             return;
         }
-        publishWithCandidates(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
+        publishWithCandidatesInternal(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
     }
 
     /**
@@ -196,7 +197,7 @@ public class GXMyBatisListenerEventPublisher {
             recordResolutionFailure(invokedMethod, throwable);
             return;
         }
-        publishWithCandidates(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
+        publishWithCandidatesInternal(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
     }
 
     /**
@@ -205,7 +206,16 @@ public class GXMyBatisListenerEventPublisher {
     public void publishWithCandidates(@Nullable List<Class<?>> candidateTypes, @Nullable Method invokedMethod,
                                       GXModelEventNamingEnums syncEvent, GXModelEventNamingEnums asyncEvent,
                                       @Nullable Dict source) {
-        if (!isListenerEnabled() || Objects.isNull(source) || source.isEmpty()) {
+        if (!isListenerEnabled()) {
+            return;
+        }
+        publishWithCandidatesInternal(candidateTypes, invokedMethod, syncEvent, asyncEvent, source);
+    }
+
+    private void publishWithCandidatesInternal(@Nullable List<Class<?>> candidateTypes, @Nullable Method invokedMethod,
+                                               GXModelEventNamingEnums syncEvent, GXModelEventNamingEnums asyncEvent,
+                                               @Nullable Dict source) {
+        if (Objects.isNull(source) || source.isEmpty()) {
             return;
         }
         int deliveryDepth = GXMyBatisListenerTaskContext.currentDeliveryDepth();
@@ -257,12 +267,17 @@ public class GXMyBatisListenerEventPublisher {
         GXMyBatisListenerConfigResolver.ResolvedListener firstListener = listeners.getFirst();
         boolean firstAsync = asyncModeEnabled && firstListener.async();
         logDegradedPayloadIfNeeded(source, firstAsync ? asyncEvent : syncEvent, firstAsync, operationId);
-        // The operation id must stay visible to every asynchronous delivery of this write: the
-        // executor's task decorator reads it when the task is submitted at after-commit time
-        // (FR-020). It is published once around the whole loop and released once afterwards, so no
-        // listener's cleanup can clear it before a later listener's after-commit delivery runs.
+        // The operation id must stay visible while the transaction is open, and each deferred
+        // after-commit publication must observe its own write's id. With concurrent writes in one
+        // transaction a single ThreadLocal is overwritten, so every async event registers a context
+        // synchronization right before its publish synchronization, and the cleanup restores the
+        // id captured when the transaction first published in this thread.
         boolean asyncDeclared = asyncModeEnabled && hasAsyncListener(listeners);
+        boolean transactionDeferral = isAfterCommitDeferralActive();
         String enclosingOperationId = GXMyBatisListenerTaskContext.currentOperationId();
+        String cleanupOperationId = asyncDeclared && transactionDeferral
+                ? transactionEntryOperationId(enclosingOperationId)
+                : enclosingOperationId;
         if (asyncDeclared) {
             GXMyBatisListenerTaskContext.setOperationId(operationId);
         }
@@ -272,10 +287,14 @@ public class GXMyBatisListenerEventPublisher {
             }
         } finally {
             if (asyncDeclared) {
-                // A listener callback may write through an annotated mapper again, so this write can
-                // be nested inside an enclosing one. Restoring the enclosing id keeps the outer
-                // after-commit deliveries correlated instead of clearing it (spec 边缘用例：递归触发).
-                releaseOperationId(enclosingOperationId);
+                if (transactionDeferral) {
+                    registerTransactionOperationCleanup(cleanupOperationId);
+                } else {
+                    // A listener callback may write through an annotated mapper again, so this write can
+                    // be nested inside an enclosing one. Restoring the enclosing id keeps the outer
+                    // after-commit deliveries correlated instead of clearing it (spec 边缘用例：递归触发).
+                    releaseOperationId(cleanupOperationId);
+                }
             }
         }
     }
@@ -285,13 +304,59 @@ public class GXMyBatisListenerEventPublisher {
     }
 
     /**
+     * Captures the operation id that was active before the first write published inside this
+     * transaction. Every write in the same transaction reuses it, so the final cleanup restores the
+     * thread to the pre-transaction value instead of leaving a stale write id behind.
+     */
+    private @Nullable String transactionEntryOperationId(@Nullable String currentOperationId) {
+        Object existing = TransactionSynchronizationManager.getResource(TX_OPERATION_CONTEXT_KEY);
+        if (existing instanceof TransactionOperationContext context) {
+            return context.entryOperationId();
+        }
+        TransactionSynchronizationManager.bindResource(TX_OPERATION_CONTEXT_KEY,
+                new TransactionOperationContext(currentOperationId));
+        return currentOperationId;
+    }
+
+    /**
+     * Re-establishes one write's operation id immediately before its deferred event is published at
+     * transaction completion, so a second write in the same transaction cannot overwrite it.
+     */
+    private void registerDeferredOperationContext(String operationId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == TransactionSynchronization.STATUS_COMMITTED) {
+                    GXMyBatisListenerTaskContext.setOperationId(operationId);
+                }
+            }
+        });
+    }
+
+    /**
+     * Restores the pre-transaction operation id after all synchronizations of the transaction ran and
+     * removes the temporary transaction resource.
+     */
+    private void registerTransactionOperationCleanup(@Nullable String restoreOperationId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                GXMyBatisListenerTaskContext.setOperationId(restoreOperationId);
+                TransactionSynchronizationManager.unbindResourceIfPossible(TX_OPERATION_CONTEXT_KEY);
+            }
+        });
+    }
+
+    private record TransactionOperationContext(@Nullable String entryOperationId) {
+    }
+
+    /**
      * Hands the operation-id restoration over to the surrounding transaction so the after-commit
      * deliveries still observe this write's id, or restores it right away when nothing can defer the
      * delivery. Restoring the enclosing id (instead of clearing unconditionally) keeps a nested
      * write issued from a listener callback from erasing the outer write's correlation.
      */
-    private void releaseOperationId(@Nullable String enclosingOperationId) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+    private void releaseOperationId(@Nullable String enclosingOperationId) {        if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
@@ -347,6 +412,9 @@ public class GXMyBatisListenerEventPublisher {
         long startNanos = System.nanoTime();
         try {
             if (deferred) {
+                if (async && isAfterCommitDeferralActive()) {
+                    registerDeferredOperationContext(operationId);
+                }
                 // After-commit delivery: the operation id is already published for this write and is
                 // released once the whole listener loop is done (see publishWithCandidates).
                 GXEventPublisherUtils.publishEventAfterCommit(event);
@@ -525,7 +593,7 @@ public class GXMyBatisListenerEventPublisher {
         private int visitedNodes;
 
         private SnapshotScan scan(@Nullable Object value, int depth) {
-            if (ObjectUtil.isNull(value)) {
+            if (value == null) {
                 return SnapshotScan.CLEAN;
             }
             if (depth > MAX_SNAPSHOT_SCAN_DEPTH || ++visitedNodes > MAX_SNAPSHOT_SCAN_NODES) {

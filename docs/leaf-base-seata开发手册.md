@@ -43,11 +43,11 @@
 
 `leaf-base-seata` 通过依赖链始终包含 Nacos 类，因此常规部署只有 Nacos 入口生效，local 入口仅在使用方排除 Nacos 类的定制类路径下可达。
 
-> **Seata 2.6.0 启动前置**：`seata-spring-boot-starter` 的 `SeataPropertiesLoader` 在 Spring 容器创建前执行，必须能解析到 `config.type` 与 `config.file.name`。仅提供本模块的 `<profile>/seata.yml`（通过 `@PropertySource` 加载）不足以保证这一阶段成功。请在 classpath 提供最小 `registry.conf` 与 `file.conf`（示例见 `leaf-base-datasource/src/test/resources/`），或在 `application.yml` / 系统属性中显式配置 `seata.config.type=file` 与 `seata.config.file.name=file.conf`。否则启动阶段会看到 `NotSupportYetException: config type can not be null` 或 `IllegalArgumentException: name can't be null`。
+> **Seata 2.7.0 启动前置**：`seata-spring-boot-starter` 的 `SeataPropertiesLoader` 在 Spring 容器创建前执行，必须能解析到 `config.type` 与 `config.file.name`。仅提供本模块的 `<profile>/seata.yml`（通过 `@PropertySource` 加载）不足以保证这一阶段成功。请在 classpath 提供最小 `registry.conf` 与 `file.conf`（示例见 `leaf-base-datasource/src/test/resources/`），或在 `application.yml` / 系统属性中显式配置 `seata.config.type=file` 与 `seata.config.file.name=file.conf`。否则启动阶段会看到 `NotSupportYetException: config type can not be null` 或 `IllegalArgumentException: name can't be null`。
 
 #### 2.2.1 本地配置文件加载 (通过 `GXLocalSeataProperties`)
 
-当类路径不存在 `com.alibaba.cloud.nacos.NacosConfigManager` 时，会通过 `GXLocalSeataProperties` 从本地文件系统加载 `seata.yml`。
+当类路径不存在 `com.alibaba.cloud.nacos.NacosConfigManager` 时，会通过 `GXLocalSeataProperties` 从类路径加载 `seata.yml`。
 
 - **文件路径**: `classpath:/${spring.profiles.active}/seata.yml`
   - `${spring.profiles.active}` 指的是当前 Spring Boot 激活的配置文件环境，例如 `dev`, `test`, `prod`。
@@ -63,7 +63,7 @@ seata:
   application-id: ${spring.application.name}-${spring.profiles.active}
   # Seata 事务服务组，需要与 Seata Server 端配置一致，建议结合应用名和环境
   tx-service-group: ${spring.application.name}-${spring.profiles.active}-group
-  # 禁用 Seata 默认的自动数据源代理，因为本框架有自己的动态数据源代理机制 GXSeataDynamicDataSourceConfig
+  # 禁用 Seata 默认的自动数据源代理，物理数据源由框架 GXDynamicDataSourceConfig 统一包装
   enable-auto-data-source-proxy: false
   # Seata 服务端配置
   service:
@@ -150,7 +150,7 @@ seata:
   ```
   导入后，`seata.yml` 中的 `seata.*` 会进入 `Environment`，Seata 客户端与 `GXSeataDynamicDataSourceConfig` 均可读取。
 - **注解契约**：`GXNacosSeataProperties` 上的 `@NacosConfigurationProperties(dataId = "seata.yml", autoRefreshed = true)` 保留 `dataId`、`groupId`、`serverAddr`、`namespace`、`username`、`password` 等契约。本项目当前依赖组合未引入 `nacos-spring-context`，实际拉取与刷新由上述 `spring.config.import` 的 Config Data 机制完成；若下游自行引入 `nacos-spring-context`，注解入口同样可用。
-- **Nacos 连接信息**：`groupId` 从 `spring.cloud.nacos.config.group` 或 `nacos.config.group` 获取（未显式配置时使用 `DEFAULT_GROUP`）；`serverAddr`、`namespace`、`username`、`password` 分别取 `spring.cloud.nacos.config.*` 或 `nacos.config.*`。凭据只应通过环境变量或本地未跟踪文件提供。
+- **Nacos 连接信息**：`groupId` 占位符依次取 `spring.cloud.nacos.config.group`、`nacos.config.group`，均未配置时为空串；`serverAddr`、`namespace` 取 `spring.cloud.nacos.config.*` 或 `nacos.config.*`；`username`、`password` 取 `spring.cloud.nacos.username` / `spring.cloud.nacos.password` 或 `nacos.config.username` / `nacos.config.password`。凭据只应通过环境变量或本地未跟踪文件提供。当前依赖组合下实际由 `spring.config.import` 的 `group` 参数控制（未指定时 Nacos ConfigData 默认使用 `DEFAULT_GROUP`）。
 
 **Nacos 中的 `seata.yml` 文件内容示例与本地配置章节中的示例相同。**
 
@@ -194,7 +194,7 @@ mvn -pl leaf-base-seata test -Dtest=GXSeataNacosConfigSourceSpringBootTest
 
 `cn.maple.seata.config.GXSeataDynamicDataSourceConfig` 是本模块的核心配置类，主要负责整合 Seata 分布式事务与框架的动态数据源功能。其主要职责和特性包括：
 
-- **条件化加载**：通过 `@ConditionalOnClass(value = {DruidDataSource.class, GXDynamicDataSourceConfig.class}, name = "org.apache.seata.rm.datasource.SeataDataSourceProxy")` 注解，确保只有在项目中同时存在 Druid 数据源、框架动态数据源配置以及 **Seata 2.6.0 新命名空间**的代理接口时才生效。禁止回退到已弃用的 `io.seata.*` 兼容类。
+- **条件化加载**：通过 `@ConditionalOnClass(value = {DruidDataSource.class, GXDynamicDataSourceConfig.class}, name = "org.apache.seata.rm.datasource.SeataDataSourceProxy")` 注解，确保只有在项目中同时存在 Druid 数据源、框架动态数据源配置以及 **Seata 2.6.0 起新命名空间（当前基线 2.7.0）**的代理接口时才生效。禁止回退到已弃用的 `io.seata.*` 兼容类。
 - **MyBatis-Plus 集成**：注册一个 `SqlSessionFactoryBeanCustomizer`，把 `GXDynamicDataSource` 注入 MyBatis-Plus 的 `SqlSessionFactory` 构建流程。数据源通过 `ObjectProvider` 惰性解析：容器中没有 `GXDynamicDataSource` 时只输出 WARN 并跳过注入，不会导致启动失败。
 - **启动期代理校验**：注册 `SmartInitializingSingleton`，在全部单例创建后遍历 `GXDynamicDataSource#getResolvedDataSources()`，逐个判断目标数据源是否实现了 `SeataDataSourceProxy`：
     - 全部已代理：输出单条 INFO `[Seata] enabled=true, config-source=..., datasources=[...], proxied=[...]`；
@@ -216,12 +216,12 @@ mvn -pl leaf-base-seata test -Dtest=GXSeataNacosConfigSourceSpringBootTest
 
 - **`cn.maple.seata.properties.GXNacosSeataProperties`**：
     - 通过 `@ConditionalOnClass(name = {"com.alibaba.cloud.nacos.NacosConfigManager", "com.alibaba.nacos.api.config.annotation.NacosConfigurationProperties"})` 注解，当项目已接入 Spring Cloud Alibaba Nacos 配置中心时此类生效；此时本地入口不装配。
-    - 使用 `@NacosConfigurationProperties` 注解，从 Nacos 配置中心拉取 `seata.yml` 的配置内容。
+    - 配置值最终由 Spring `Environment` 提供（推荐 `spring.config.import=nacos:seata.yml`）；类上的 `@NacosConfigurationProperties` 保留连接契约：
         - `dataId`: 默认为 `seata.yml`。
         - `groupId`: 默认为 `${spring.cloud.nacos.config.group:${nacos.config.group:}}`。
         - `serverAddr`, `namespace`, `username`, `password` 等 Nacos 连接信息会从 Spring Cloud Nacos Config 或标准 Nacos 客户端配置中获取。
-        - `autoRefreshed`: 设置为 `true`，支持配置的动态刷新。
-    - 同样，这是一个标记类，用于触发 Seata 从 Nacos 加载配置。
+        - `autoRefreshed`: 设置为 `true`，供下游引入 `nacos-spring-context` 时生效。
+    - 当前依赖组合未引入 `nacos-spring-context`，实际拉取与刷新由上述 Config Data 机制完成；若下游自行引入，注解入口同样可用。
 
 这两个类的设计使得 Seata 的配置可以根据项目的部署环境（是否使用 Nacos）自动切换加载方式。
 
@@ -241,6 +241,8 @@ mvn -pl leaf-base-seata test -Dtest=GXSeataNacosConfigSourceSpringBootTest
 ```java
 package com.example.service;
 
+import lombok.extern.slf4j.Slf4j;
+import org.apache.seata.core.context.RootContext;
 import org.apache.seata.spring.annotation.GlobalTransactional;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -249,6 +251,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 // InventoryServiceFeignClient: 调用远程库存服务的Feign客户端
 // AccountServiceFeignClient: 调用远程账户服务的Feign客户端
 
+@Slf4j
 @Service
 public class OrderService {
 
@@ -277,52 +280,57 @@ public class OrderService {
      */
     @GlobalTransactional(name = "create-order-tx", timeoutMills = 300000)
     public void createOrder(OrderRequest orderRequest) {
-        System.out.println("开始创建订单流程，全局事务XID: " + io.seata.core.context.RootContext.getXID());
+        log.info("[create-order-tx] start, xid={}", RootContext.getXID());
 
         // 1. 本地数据库操作：创建订单记录 (分支事务1)
         Order newOrder = new Order();
         // ... 从 orderRequest 填充 newOrder 的属性 ...
-        orderMapper.insert(newOrder); // 此操作会被GXSeataDynamicDataSourceConfig代理的数据源拦截
-        System.out.println("订单记录已插入，订单ID: " + newOrder.getId());
+        orderMapper.insert(newOrder); // 由 GXDynamicDataSourceConfig 包装的物理数据源代理拦截
+        log.info("[create-order-tx] order inserted, id={}", newOrder.getId());
 
         // 2. 远程RPC调用：扣减库存 (分支事务2)
         // 假设 InventoryService 的对应方法也正确处理了Seata事务上下文（通常由Feign/Dubbo的Seata拦截器完成）
         inventoryService.decreaseStock(orderRequest.getProductId(), orderRequest.getQuantity());
-        System.out.println("库存服务调用完成: 产品ID " + orderRequest.getProductId() + ", 数量 " + orderRequest.getQuantity());
+        log.info("[create-order-tx] stock decreased, productId={}, quantity={}",
+                orderRequest.getProductId(), orderRequest.getQuantity());
 
         // 3. 远程RPC调用：扣减账户余额 (分支事务3)
         accountService.debit(orderRequest.getUserId(), orderRequest.getAmount());
-        System.out.println("账户服务调用完成: 用户ID " + orderRequest.getUserId() + ", 金额 " + orderRequest.getAmount());
+        log.info("[create-order-tx] account debited, userId={}, amount={}",
+                orderRequest.getUserId(), orderRequest.getAmount());
 
         // 模拟业务异常，测试回滚
         // if (orderRequest.getAmount() > 1000) {
         //     throw new RuntimeException("订单金额过大，触发回滚测试!");
         // }
 
-        System.out.println("订单创建流程成功完成。");
+        log.info("[create-order-tx] completed");
     }
 }
 ```
 
 **关键点**：
 - **`@GlobalTransactional`**: 标记事务发起点。
-- **本地事务**: `orderMapper.insert(newOrder)` 会被 `GXSeataDynamicDataSourceConfig` 中配置的、由 Seata 代理的数据源执行，自动成为一个分支事务。
+- **本地事务**: `orderMapper.insert(newOrder)` 会经 `GXDynamicDataSource` 路由到由 `GXDynamicDataSourceConfig` 包装的 Seata `DataSourceProxy` 执行，自动成为一个分支事务。
 - **远程事务**: 对 `inventoryService` 和 `accountService` 的调用，如果这些远程服务也集成了 Seata 客户端，并且其 RPC 框架（如 Feign、Dubbo）配置了 Seata 拦截器，则事务上下文会通过 RPC 调用传递，远程服务中的数据库操作也会作为分支事务加入到当前全局事务中。
 - **回滚**: 如果任何一个分支事务失败，或者 `createOrder` 方法自身抛出需要回滚的异常，Seata TC（Transaction Coordinator）会通知所有 RM（Resource Manager）回滚各自的分支事务。
 
 ### 4.2 动态数据源与 Seata 结合使用
 
-`leaf-base-seata` 模块的核心优势之一就是无缝整合了 Seata 与框架的动态数据源能力。这意味着在 `@GlobalTransactional` 方法内部及其调用链中，你仍然可以使用 `@DS` (或其他框架动态数据源切换注解，如示例中的 `@GXDataSource`) 来切换数据源，所有操作都会被纳入当前的 Seata 全局事务。
+`leaf-base-seata` 模块的核心优势之一就是无缝整合了 Seata 与框架的动态数据源能力。这意味着在 `@GlobalTransactional` 方法内部及其调用链中，你仍然可以使用 `@GXDataSource` 来切换数据源，所有操作都会被纳入当前的 Seata 全局事务。
 
 ```java
 package com.example.service;
 
-import cn.maple.core.datasource.annotation.DS; // 假设 @DS 是框架的动态数据源切换注解
+import cn.maple.core.datasource.annotation.GXDataSource;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.seata.core.context.RootContext;
 import org.apache.seata.spring.annotation.GlobalTransactional;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 // 假设有 MasterDbMapper 和 SlaveDbMapper
 
+@Slf4j
 @Service
 public class MultiDataSourceService {
 
@@ -334,7 +342,7 @@ public class MultiDataSourceService {
 
     @GlobalTransactional(name = "multi-ds-operation-tx")
     public void processWithMultipleDataSources(BusinessObject data) {
-        System.out.println("开始多数据源操作，全局事务XID: " + io.seata.core.context.RootContext.getXID());
+        log.info("[multi-ds-operation-tx] start, xid={}", RootContext.getXID());
 
         // 1. 在主数据源 (master) 上执行写操作
         performWriteOnMaster(data);
@@ -346,38 +354,38 @@ public class MultiDataSourceService {
         // 3. 再次切换回主数据源 (master) 执行更新操作
         updateDataOnMaster(data);
 
-        System.out.println("多数据源操作成功完成。");
+        log.info("[multi-ds-operation-tx] completed");
     }
 
-    @DS("master") // 切换到名为 "master" 的数据源 (此数据源也应被Seata代理)
+    @GXDataSource("master") // 切换到名为 "master" 的数据源 (此数据源也应被Seata代理)
     public void performWriteOnMaster(BusinessObject data) {
         // masterMapper.insert(data); ...
-        System.out.println("在 master 数据源上执行写入操作: " + data.getContent());
+        log.info("[multi-ds-operation-tx] write on master, id={}", data.getId());
     }
 
-    @DS("slave")  // 切换到名为 "slave" 的数据源 (此数据源也应被Seata代理)
+    @GXDataSource("slave")  // 切换到名为 "slave" 的数据源 (此数据源也应被Seata代理)
     public void performOperationOnSlave(String id) {
         // slaveMapper.selectById(id); ... 或 slaveMapper.updateSomething(id); ...
-        System.out.println("在 slave 数据源上执行操作，ID: " + id);
+        log.info("[multi-ds-operation-tx] operate on slave, id={}", id);
     }
 
-    @DS("master") // 再次确保操作在 master 数据源
+    @GXDataSource("master") // 再次确保操作在 master 数据源
     public void updateDataOnMaster(BusinessObject data) {
         // masterMapper.update(data); ...
-        System.out.println("在 master 数据源上执行更新操作: " + data.getContent());
+        log.info("[multi-ds-operation-tx] update on master, id={}", data.getId());
     }
 }
 ```
 
 **重要提示**:
 - **`undo_log` 表**: 所有参与 Seata AT 模式分布式事务且有数据修改操作的数据库（无论是主库、从库或其他业务库），都**必须**创建 `undo_log` 表。Seata RM 依赖此表记录 SQL 执行前后的数据镜像，用于事务回滚。
-- **数据源代理**: `GXSeataDynamicDataSourceConfig` 确保了通过 `@DS` 切换的每一个数据源都会被 Seata 的 `DataSourceProxy` 包装，从而使其操作能够被 Seata 事务管理器识别和控制。
-- **MyBatis-Plus 功能兼容**: 由于 `GXSeataDynamicDataSourceConfig` 中使用了 `MybatisSqlSessionFactoryBean` 并正确配置了 MyBatis-Plus 插件和处理器（如 `GXAutoFillMetaObjectHandler`），因此 MyBatis-Plus 的各项功能（如自动填充创建/更新时间、分页查询等）在 Seata 环境下依然可以正常工作。
+- **数据源代理**: 每个物理数据源由 `GXDynamicDataSourceConfig` 在创建时包装为 Seata `DataSourceProxy`，`GXSeataDynamicDataSourceConfig` 负责启动期校验并注入 MyBatis-Plus；因此通过 `@GXDataSource` 切换的每个目标数据源都能被 Seata 事务管理器识别和控制。
+- **MyBatis-Plus 功能兼容**: `GXSeataDynamicDataSourceConfig` 通过 `SqlSessionFactoryBeanCustomizer` 确保 MyBatis-Plus 使用 `GXDynamicDataSource`；分页、租户、防全表更新拦截器与自动填充由 `GXMyBatisPlusConfig` 配置，在 Seata 环境下继续生效。
 
 ## 5. 注意事项
 
 1.  **`undo_log` 表的重要性**: 对于 AT 模式，所有参与分布式事务且涉及数据修改的数据库实例中，都**必须**创建 `undo_log` 表。这是 Seata 实现事务回滚的基础。请参考 Seata 官方文档获取 `undo_log` 表的创建脚本。
-2.  **数据源代理**: 本模块通过 `GXSeataDynamicDataSourceConfig` 自动为所有动态数据源（包括默认数据源和通过 `@DS` 切换的数据源）应用 Seata 的 `DataSourceProxy` 包装。因此，务必在 Seata 配置文件 (`seata.yml`) 中设置 `seata.enable-auto-data-source-proxy=false`，以避免双重代理或冲突。
+2.  **数据源代理**: 每个物理数据源由 `GXDynamicDataSourceConfig` 在创建时包装为 Seata `DataSourceProxy`，`GXSeataDynamicDataSourceConfig` 负责启动期校验；因此务必在 Seata 配置文件 (`seata.yml`) 中设置 `seata.enable-auto-data-source-proxy=false`，避免应用内其它 `DataSource` bean 出现自动代理与手工代理并存的混合状态。
 3.  **Seata Server 连接**: 确保应用程序能够正确连接到 Seata Server。检查 `seata.yml` 中的 `service.vgroup-mapping` 和 `service.grouplist` 配置是否正确，以及网络是否通畅。
 4.  **事务传播**: `@GlobalTransactional` 注解通常用于事务的发起方。参与方（如被 RPC 调用的服务）通常不需要此注解，其事务参与由 RPC 框架的 Seata 拦截器自动处理。确保远程调用的服务也正确集成了 Seata 客户端。
 5.  **性能考量**: 分布式事务（尤其是 AT 模式）会引入额外的网络开销和锁竞争，可能对系统性能产生影响。请仔细评估业务场景对数据一致性的要求，并在必要时进行性能测试和优化。对于读多写少的场景，可以考虑其他柔性事务方案。
@@ -421,10 +429,10 @@ public class MultiDataSourceService {
     - 检查是否有其他 AOP 配置与 Seata 的 AOP 拦截器冲突。
 - **Seata 自动配置未生效**: 
     - 确认 `leaf-base-seata` 依赖已正确添加到项目中。
-    - 检查 Spring Boot 是否正确加载了 Seata 的自动配置类 (如 `SeataAutoConfiguration`，以及本模块的 `GXSeataAutoConfiguration` 和 `GXSeataDynamicDataSourceConfig`)。查看启动日志中是否有相关 Bean 的创建信息。
+    - 检查 Spring Boot 是否正确加载了 Seata 的自动配置类（如 `SeataAutoConfiguration`）以及本模块的 `GXSeataDynamicDataSourceConfig`。查看启动日志中是否有 `[Seata] enabled=true, ...` 输出。
     - 确保 `seata.enabled=true` (虽然默认为 true)。
 - **数据源未被 Seata 代理**: 
-    - 虽然 `GXSeataDynamicDataSourceConfig` 会尝试代理所有数据源，但如果存在自定义的、未被框架管理的数据源 Bean，它们可能没有被 Seata 代理。所有参与分布式事务的数据源都必须是 `DataSourceProxy` 的实例。
+    - 虽然 `GXDynamicDataSourceConfig` 会为框架管理的每个物理数据源包装 `DataSourceProxy`，但如果存在自定义的、未被框架管理的数据源 Bean，它们可能没有被 Seata 代理（启动期校验会输出 WARN，严格模式下会启动失败）。所有参与分布式事务的数据源都必须是 `DataSourceProxy` 的实例。
     - 确认 `seata.enable-auto-data-source-proxy=false` 已配置，避免 Seata 自身的自动代理与本模块的代理机制冲突。
 - **RPC 调用未传递事务上下文**: 
     - 如果问题出在远程调用未加入全局事务，检查 RPC 框架 (如 Feign, Dubbo) 是否正确集成了 Seata 拦截器，并且这些拦截器已启用，能够传递 `XID`。
@@ -454,9 +462,9 @@ public class MultiDataSourceService {
 
 **可能原因与解决方案**：
 - **`seata.enable-auto-data-source-proxy` 配置错误**: 
-    - `leaf-base-seata` 模块通过 `GXSeataDynamicDataSourceConfig` 统一管理数据源的 Seata 代理。因此，必须在 `seata.yml` 中设置 `seata.enable-auto-data-source-proxy=false`，以禁用 Seata 自身的自动数据源代理功能，避免冲突。
+    - 物理数据源由 `GXDynamicDataSourceConfig` 统一包装为 Seata `DataSourceProxy`，`GXSeataDynamicDataSourceConfig` 负责启动期校验。因此，必须在 `seata.yml` 中设置 `seata.enable-auto-data-source-proxy=false`，以禁用 Seata 自身的自动数据源代理功能，避免应用内其它 `DataSource` bean 出现自动代理与手工代理并存的混合状态。
 - **项目中存在其他手动代理数据源的代码**: 
-    - 检查项目中是否还有其他地方手动创建了 `DataSourceProxy` 实例，这可能导致重复代理。应统一由本模块管理。
+    - 检查项目中是否还有其他地方手动创建了 `DataSourceProxy` 实例，这可能导致重复代理。框架管理的物理数据源应统一由 `GXDynamicDataSourceConfig` 包装。
 
 ### 6.5 分支事务超时或全局事务超时
 

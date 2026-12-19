@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -56,6 +57,13 @@ public class GXMyBatisListenerConfigResolver {
             return types.stream().sorted(TYPE_ORDER).toList();
         }
     };
+    private static final Object NO_EXTRA_TYPE = new Object();
+    private static final ClassValue<Map<Object, List<Class<?>>>> SERVICE_CANDIDATE_CACHE = new ClassValue<>() {
+        @Override
+        protected Map<Object, List<Class<?>>> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
 
     private final GXMyBatisListenerProperties properties;
     private final Cache<String, List<ResolvedListener>> resolutionCache;
@@ -87,15 +95,28 @@ public class GXMyBatisListenerConfigResolver {
      * mapper type and their interfaces.
      */
     public List<Class<?>> serviceCandidateTypes(@Nullable Object target, @Nullable Class<?> extraType) {
-        Set<Class<?>> types = new LinkedHashSet<>();
-        if (Objects.nonNull(target)) {
-            Class<?> targetClass = AopUtils.getTargetClass(target);
-            types.add(targetClass);
-            types.addAll(MAPPER_INTERFACE_CACHE.get(targetClass));
+        if (Objects.isNull(target)) {
+            if (Objects.isNull(extraType)) {
+                return List.of();
+            }
+            Set<Class<?>> types = new LinkedHashSet<>();
+            types.add(extraType);
+            types.addAll(MAPPER_INTERFACE_CACHE.get(extraType));
+            return types.stream().sorted(TYPE_ORDER).toList();
         }
+        Class<?> targetClass = AopUtils.getTargetClass(target);
+        Object extraKey = Objects.isNull(extraType) ? NO_EXTRA_TYPE : extraType;
+        return SERVICE_CANDIDATE_CACHE.get(targetClass)
+                .computeIfAbsent(extraKey, key -> buildServiceCandidateTypes(targetClass, extraType));
+    }
+
+    private List<Class<?>> buildServiceCandidateTypes(Class<?> targetClass, @Nullable Class<?> extraType) {
+        Set<Class<?>> types = new LinkedHashSet<>();
+        types.add(targetClass);
+        types.addAll(MAPPER_INTERFACE_CACHE.get(targetClass));
         if (Objects.nonNull(extraType)) {
             types.add(extraType);
-            collectInterfaces(extraType, types);
+            types.addAll(MAPPER_INTERFACE_CACHE.get(extraType));
         }
         return types.stream().sorted(TYPE_ORDER).toList();
     }

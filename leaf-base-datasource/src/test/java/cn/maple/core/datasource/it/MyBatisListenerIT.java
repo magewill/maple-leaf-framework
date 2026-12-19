@@ -153,6 +153,30 @@ class MyBatisListenerIT {
     }
 
     @Test
+    void updateWithSubqueryConditionDegradesInsteadOfFabricatingValues() {
+        ListenerUserEntity matched = insert("subquery-a", 10);
+        ListenerUserEntity untouched = insert("subquery-b", 20);
+
+        UpdateWrapper<ListenerUserEntity> wrapper = new UpdateWrapper<>();
+        wrapper.apply("id IN (SELECT id FROM (SELECT id FROM " + TABLE_NAME
+                        + " WHERE username = {0}) AS target_ids)", "subquery-a")
+                .set("status", "matched");
+        int rows = userMapper.update(null, wrapper);
+
+        assertEquals(1, rows);
+        assertEquals(1, UserChangeRecorder.UPDATE_EVENTS.size());
+        UserChangeRecorder.UpdateEvent event = UserChangeRecorder.UPDATE_EVENTS.getFirst();
+        assertTrue(event.keyValuePairs().isEmpty(),
+                "Subquery conditions must degrade instead of fabricating a field/value pair");
+        assertTrue(event.keyOperatorPairs().isEmpty());
+        assertTrue(event.rawWhereSql().contains("SELECT"), event.rawWhereSql());
+        assertEquals("matched", jdbcTemplate.queryForObject(
+                "SELECT status FROM " + TABLE_NAME + " WHERE id = ?", String.class, matched.getId()));
+        assertEquals("enabled", jdbcTemplate.queryForObject(
+                "SELECT status FROM " + TABLE_NAME + " WHERE id = ?", String.class, untouched.getId()));
+    }
+
+    @Test
     void updateByIdDeliversEntityWithoutInventedCondition() {
         ListenerUserEntity entity = insert("carol", 30);
         ListenerUserEntity patch = new ListenerUserEntity();

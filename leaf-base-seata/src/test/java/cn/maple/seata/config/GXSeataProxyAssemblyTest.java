@@ -81,12 +81,30 @@ class GXSeataProxyAssemblyTest {
     }
 
     @Test
+    void reportsBothConfigSourcesAndPrefersNacosWhenBothPropertiesBeansArePresent() {
+        GXLogCapture capture = GXLogCapture.attach(GXSeataDynamicDataSourceConfig.class);
+        try {
+            runner.withUserConfiguration(ProxiedDataSourceConfig.class,
+                            LocalConfigSourceConfig.class, NacosConfigSourceConfig.class)
+                    .run(context -> assertThat(context).hasNotFailed());
+
+            assertThat(capture.hasEvent(Level.WARN, "both local and nacos seata configuration are active")).isTrue();
+            assertThat(capture.hasEvent(Level.INFO, "config-source=nacos")).isTrue();
+        } finally {
+            capture.detach();
+        }
+    }
+
+    @Test
     void failsWhenStrictModeIsEnabledAndTargetDataSourceIsNotProxied() {
         runner.withUserConfiguration(PlainDataSourceConfig.class)
                 .withPropertyValues(GXSeataDynamicDataSourceConfig.STRICT_SWITCH_KEY + "=true")
                 .run(context -> {
                     assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure()).hasStackTraceContaining(MISSING_MESSAGE);
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining(MISSING_MESSAGE)
+                            .hasStackTraceContaining(GXSeataDynamicDataSourceConfig.STRICT_SWITCH_KEY)
+                            .hasStackTraceContaining(GXSeataDynamicDataSourceConfig.SEATA_DATASOURCE_PROXY_INTERFACE);
                 });
     }
 

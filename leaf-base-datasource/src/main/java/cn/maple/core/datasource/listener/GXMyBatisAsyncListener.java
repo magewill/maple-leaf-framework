@@ -2,13 +2,11 @@ package cn.maple.core.datasource.listener;
 
 import cn.hutool.core.lang.Dict;
 import cn.maple.core.datasource.event.*;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "maple.framework.enable.mybatis-listener", havingValue = "true", matchIfMissing = true)
 @Async(value = "myBatisEventAsyncTaskExecutor")
 public class GXMyBatisAsyncListener implements GXMyBatisBaseListener {
     @EventListener(condition = "T(cn.maple.core.datasource.enums.GXModelEventNamingEnums).ASYNC_SAVE_ENTITY.getEventType().equals(#root.event.eventType)")

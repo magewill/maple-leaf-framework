@@ -29,7 +29,7 @@ public class GXMyBatisPlusDeleteAspect {
      * BaseMapper delete methods can be configured as logical deletes and must not be
      * reported as physical deletion events.
      */
-    @Around("target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(* deleteCondition(..))")
+    @Around("target(cn.maple.core.datasource.mapper.GXBaseMapper) && execution(* deleteCondition(cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto))")
     public Object around(ProceedingJoinPoint point) throws Throwable {
         Object result = point.proceed();
         if (!GXMyBatisListenerAspectSupport.isSuccessfulResult(result)) {

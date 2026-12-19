@@ -24,6 +24,7 @@ class GXSeataPropertiesSpringBootTest {
                 .run(context -> {
                     assertThat(context).hasSingleBean(GXLocalSeataProperties.class);
                     assertThat(context).doesNotHaveBean(GXNacosSeataProperties.class);
+                    assertThat(context.getEnvironment().getProperty("seata.it-marker")).isEqualTo("local-source");
                 });
     }
 

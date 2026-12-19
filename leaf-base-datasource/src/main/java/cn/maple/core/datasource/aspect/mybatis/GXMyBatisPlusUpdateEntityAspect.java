@@ -6,7 +6,6 @@ import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerAspectSupport;
 import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerEventPublisher;
-import cn.maple.core.datasource.aspect.mybatis.support.GXMyBatisListenerPayloadUtils;
 import cn.maple.core.datasource.constant.GXMyBatisEventConstant;
 import cn.maple.core.datasource.enums.GXModelEventNamingEnums;
 import cn.maple.core.datasource.enums.GXMyBatisListenerDegradeReasonEnums;
@@ -17,9 +16,18 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import net.sf.jsqlparser.expression.BinaryExpression;
+import net.sf.jsqlparser.expression.BooleanValue;
+import net.sf.jsqlparser.expression.DateValue;
+import net.sf.jsqlparser.expression.DoubleValue;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.ExpressionVisitorAdapter;
+import net.sf.jsqlparser.expression.JdbcParameter;
+import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
+import net.sf.jsqlparser.expression.SignedExpression;
+import net.sf.jsqlparser.expression.StringValue;
+import net.sf.jsqlparser.expression.TimeValue;
+import net.sf.jsqlparser.expression.TimestampValue;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
 import net.sf.jsqlparser.expression.operators.conditional.XorExpression;
@@ -39,9 +47,17 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
+import java.lang.reflect.Array;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collection;
+import java.util.Date;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -57,6 +73,7 @@ public class GXMyBatisPlusUpdateEntityAspect {
     private static final Pattern WHERE_PARAM_NAME_PATTERN = Pattern.compile(
             "#\\{[^}]*?\\.(" + Constants.WRAPPER_PARAM + "\\d+)(?:[,}])"
     );
+    private static final int MAX_SNAPSHOT_COPY_DEPTH = 32;
 
     private final GXMyBatisListenerEventPublisher eventPublisher;
 
@@ -109,12 +126,10 @@ public class GXMyBatisPlusUpdateEntityAspect {
                     // The primary-key condition is carried by entityData, so the raw condition is
                     // intentionally empty rather than absent (contracts/event-payload.md 空值语义).
                     .set(GXMyBatisEventConstant.RAW_WHERE_SQL, "")
-                    .set(GXMyBatisEventConstant.RAW_CONDITION_SQL, "");
+                    .set(GXMyBatisEventConstant.RAW_CONDITION_SQL, "")
+                    .set(GXMyBatisEventConstant.SNAPSHOT_DEGRADED, Boolean.FALSE);
         }
         if (args.length < 2) {
-            if (args.length < 1) {
-                return Dict.create();
-            }
             // Wrapper-only update (BaseMapper.update(Wrapper)): there is no entity argument, so the
             // condition is the first argument and entityData stays empty (FR-012 coverage).
             return buildUpdatePayload(operation, Dict.create(), handleUpdateWrapper(args[0]));
@@ -168,9 +183,6 @@ public class GXMyBatisPlusUpdateEntityAspect {
         }
 
         ConditionParseResult conditionParseResult = WHERE_SQL_CONDITION_CACHE.get(whereSQL, this::extractConditionTokens);
-        if (ObjectUtil.isNull(conditionParseResult)) {
-            return degradedConditionPayload(whereSQL, List.of(GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR));
-        }
         List<GXMyBatisListenerDegradeReasonEnums> degradeReasons = new ArrayList<>(conditionParseResult.degradeReasons());
         boolean tokensUsable = conditionParseResult.lossless() && !ObjectUtil.isEmpty(conditionParseResult.conditionTokens());
         if (!tokensUsable) {
@@ -192,24 +204,22 @@ public class GXMyBatisPlusUpdateEntityAspect {
 
         Dict keyOperatorPairs = Dict.create();
         Dict keyValuePairs = Dict.create();
-        boolean snapshotDegraded = false;
         int paramNameIndex = 0;
         for (ConditionToken token : conditionParseResult.conditionTokens()) {
             keyOperatorPairs.set(token.field(), token.operator());
-            if (token.paramCount() <= 0) {
+            if (token.operands().isEmpty()) {
                 keyValuePairs.set(token.field(), null);
                 continue;
             }
-            List<Object> values = new ArrayList<>(token.paramCount());
-            for (int index = 0; index < token.paramCount(); index++) {
-                Object rawValue = paramNameValuePairs.get(whereParamNames.get(paramNameIndex++));
-                snapshotDegraded |= GXMyBatisListenerPayloadUtils.isUnsnapshotable(rawValue);
-                values.add(snapshotValue(rawValue));
+            List<Object> values = new ArrayList<>(token.operands().size());
+            for (Operand operand : token.operands()) {
+                if (operand.parameter()) {
+                    values.add(snapshotValue(paramNameValuePairs.get(whereParamNames.get(paramNameIndex++))));
+                } else {
+                    values.add(snapshotValue(operand.literalValue()));
+                }
             }
-            keyValuePairs.set(token.field(), token.paramCount() == 1 ? values.get(0) : values);
-        }
-        if (snapshotDegraded) {
-            degradeReasons.add(GXMyBatisListenerDegradeReasonEnums.UNSNAPSHOTABLE_VALUE);
+            keyValuePairs.set(token.field(), token.listValue() || values.size() > 1 ? values : values.get(0));
         }
         return losslessConditionPayload(keyOperatorPairs, keyValuePairs, whereSQL, degradeReasons);
     }
@@ -232,8 +242,8 @@ public class GXMyBatisPlusUpdateEntityAspect {
 
     /**
      * Both payload variants differ only in whether the structured form is faithful, so they are built
-     * here once. {@code snapshotDegraded} is derived from the recorded reason instead of a second flag,
-     * so the marker and the reason cannot disagree.
+     * here once. Aspect-level condition construction never marks snapshot degradation; the publisher's
+     * strict-snapshot scan owns that marker and honours the {@code strict-snapshot} switch.
      */
     private Dict conditionPayload(Dict keyOperatorPairs, Dict keyValuePairs, String rawSql, boolean lossless,
                                   List<GXMyBatisListenerDegradeReasonEnums> degradeReasons) {
@@ -244,21 +254,74 @@ public class GXMyBatisPlusUpdateEntityAspect {
                 .set(GXMyBatisEventConstant.RAW_CONDITION_SQL, rawSql)
                 .set(GXMyBatisEventConstant.CONDITION_LOSSLESS, lossless)
                 .set(GXMyBatisEventConstant.DEGRADE_REASONS, List.copyOf(degradeReasons))
-                .set(GXMyBatisEventConstant.SNAPSHOT_DEGRADED,
-                        lossless && degradeReasons.contains(GXMyBatisListenerDegradeReasonEnums.UNSNAPSHOTABLE_VALUE));
+                .set(GXMyBatisEventConstant.SNAPSHOT_DEGRADED, Boolean.FALSE);
     }
 
     /**
-     * Copies a condition value so listeners cannot reach caller-owned mutable state; a value that
-     * cannot be copied is kept and reported through
-     * {@link GXMyBatisListenerPayloadUtils#isUnsnapshotable(Object)}.
+     * Copies a condition value so listeners cannot reach caller-owned mutable state, using the same
+     * supported types as {@code GXBaseEvent} (maps, collections, arrays, dates and calendars) and no
+     * serialization or reflective cloning.
      */
     private static @Nullable Object snapshotValue(@Nullable Object rawValue) {
-        try {
-            return ObjectUtil.cloneIfPossible(rawValue);
-        } catch (RuntimeException exception) {
-            return rawValue;
+        return snapshotValue(rawValue, new IdentityHashMap<>(), 0);
+    }
+
+    private static @Nullable Object snapshotValue(@Nullable Object value, IdentityHashMap<Object, Object> copies, int depth) {
+        if (value == null) {
+            return null;
         }
+        Object existing = copies.get(value);
+        if (existing != null) {
+            return existing;
+        }
+        if (value instanceof Date date) {
+            Date copy = (Date) date.clone();
+            copies.put(value, copy);
+            return copy;
+        }
+        if (value instanceof Calendar calendar) {
+            Calendar copy = (Calendar) calendar.clone();
+            copies.put(value, copy);
+            return copy;
+        }
+        if (depth > MAX_SNAPSHOT_COPY_DEPTH) {
+            return value;
+        }
+        if (value instanceof Dict dict) {
+            Dict copy = Dict.create();
+            copies.put(value, copy);
+            dict.forEach((key, nested) -> copy.set(key, snapshotValue(nested, copies, depth + 1)));
+            return copy;
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new LinkedHashMap<>(Math.max(16, map.size() * 2));
+            copies.put(value, copy);
+            map.forEach((key, nested) -> copy.put(snapshotValue(key, copies, depth + 1),
+                    snapshotValue(nested, copies, depth + 1)));
+            return copy;
+        }
+        if (value instanceof Set<?> set) {
+            Set<Object> copy = new LinkedHashSet<>();
+            copies.put(value, copy);
+            set.forEach(nested -> copy.add(snapshotValue(nested, copies, depth + 1)));
+            return copy;
+        }
+        if (value instanceof Collection<?> collection) {
+            List<Object> copy = new ArrayList<>(collection.size());
+            copies.put(value, copy);
+            collection.forEach(nested -> copy.add(snapshotValue(nested, copies, depth + 1)));
+            return copy;
+        }
+        if (value.getClass().isArray()) {
+            int length = Array.getLength(value);
+            Object copy = Array.newInstance(value.getClass().getComponentType(), length);
+            copies.put(value, copy);
+            for (int index = 0; index < length; index++) {
+                Array.set(copy, index, snapshotValue(Array.get(value, index), copies, depth + 1));
+            }
+            return copy;
+        }
+        return value;
     }
 
     private List<String> extractWhereParamNames(String whereSqlSegment) {
@@ -286,7 +349,12 @@ public class GXMyBatisPlusUpdateEntityAspect {
         }
         ConditionTokenVisitor visitor = new ConditionTokenVisitor();
         try {
-            CCJSqlParserUtil.parseCondExpression(whereSQL).accept(visitor, null);
+            Expression expression = CCJSqlParserUtil.parseCondExpression(whereSQL, false);
+            if (expression == null) {
+                visitor.markLossy(GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR);
+            } else {
+                expression.accept(visitor, null);
+            }
         } catch (Exception exception) {
             log.warn("Failed to parse update wrapper conditions, fallback to raw sql only: {}", whereSQL, exception);
             visitor.markLossy(GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR);
@@ -294,7 +362,20 @@ public class GXMyBatisPlusUpdateEntityAspect {
         return visitor.toResult();
     }
 
-    private record ConditionToken(String field, String operator, int paramCount) {
+    private record Operand(boolean parameter, @Nullable Object literalValue) {
+        private static Operand parameterOperand() {
+            return new Operand(true, null);
+        }
+
+        private static Operand literalOperand(Object value) {
+            return new Operand(false, value);
+        }
+    }
+
+    private record ConditionToken(String field, String operator, List<Operand> operands, boolean listValue) {
+        int paramCount() {
+            return (int) operands.stream().filter(Operand::parameter).count();
+        }
     }
 
     private record ConditionParseResult(List<ConditionToken> conditionTokens, boolean lossless,
@@ -304,7 +385,8 @@ public class GXMyBatisPlusUpdateEntityAspect {
     /**
      * Collects one {@link ConditionToken} per {@code AND}-combined condition and records why the
      * structured form cannot represent the condition faithfully: {@code OR} nesting, a computed
-     * left-hand side or a repeated field all make the payload lossy (FR-009/FR-010).
+     * left-hand side, a complex right-hand side or a repeated field all make the payload lossy
+     * (FR-009/FR-010). Only direct column operands and direct parameter/literal values are accepted.
      */
     private static final class ConditionTokenVisitor extends ExpressionVisitorAdapter<Void> {
         private final List<ConditionToken> conditionTokens = new ArrayList<>(8);
@@ -328,20 +410,42 @@ public class GXMyBatisPlusUpdateEntityAspect {
 
         @Override
         public <S> Void visit(Between between, S context) {
-            appendToken(between.getLeftExpression(), between.isNot() ? "not between" : "between", 2);
+            Operand start = parseOperand(between.getBetweenExpressionStart());
+            Operand end = parseOperand(between.getBetweenExpressionEnd());
+            if (start == null || end == null) {
+                markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+                return null;
+            }
+            appendToken(between.getLeftExpression(), between.isNot() ? "not between" : "between",
+                    List.of(start, end), true);
             return null;
         }
 
         @Override
         public <S> Void visit(InExpression inExpression, S context) {
+            if (!(inExpression.getRightExpression() instanceof ExpressionList<?> expressionList)
+                    || expressionList.isEmpty()) {
+                markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+                return null;
+            }
+            List<Operand> operands = new ArrayList<>(expressionList.size());
+            for (Expression item : expressionList) {
+                Operand operand = parseOperand(item);
+                if (operand == null) {
+                    markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+                    return null;
+                }
+                operands.add(operand);
+            }
             appendToken(inExpression.getLeftExpression(), inExpression.isNot() ? "not in" : "in",
-                    countExpressionValues(inExpression.getRightExpression()));
+                    List.copyOf(operands), true);
             return null;
         }
 
         @Override
         public <S> Void visit(IsNullExpression isNullExpression, S context) {
-            appendToken(isNullExpression.getLeftExpression(), isNullExpression.isNot() ? "is not null" : "is null", 0);
+            appendToken(isNullExpression.getLeftExpression(), isNullExpression.isNot() ? "is not null" : "is null",
+                    List.of(), false);
             return null;
         }
 
@@ -392,30 +496,102 @@ public class GXMyBatisPlusUpdateEntityAspect {
                 markLossy(GXMyBatisListenerDegradeReasonEnums.NOT_EXPRESSION);
                 return null;
             }
-            appendToken(likeExpression.getLeftExpression(), likeExpression.getStringExpression(), 1);
+            Operand right = parseOperand(likeExpression.getRightExpression());
+            if (right == null) {
+                markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+                return null;
+            }
+            appendToken(likeExpression.getLeftExpression(), likeExpression.getStringExpression(),
+                    List.of(right), false);
             return null;
         }
 
         @Override
         protected <S> Void visitBinaryExpression(BinaryExpression binaryExpression, S context) {
-            appendToken(binaryExpression.getLeftExpression(), binaryExpression.getStringExpression(), 1);
+            Operand right = parseOperand(binaryExpression.getRightExpression());
+            if (right == null) {
+                markLossy(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION);
+                return null;
+            }
+            appendToken(binaryExpression.getLeftExpression(), binaryExpression.getStringExpression(),
+                    List.of(right), false);
             return null;
         }
 
         @Override
         public <S> Void visit(ExpressionList<? extends Expression> expressionList, S context) {
-            if (ObjectUtil.isNull(expressionList) || expressionList.isEmpty()) {
+            if (expressionList == null || expressionList.isEmpty()) {
                 return null;
             }
             for (Expression item : expressionList) {
-                if (ObjectUtil.isNotNull(item)) {
+                if (item != null) {
                     item.accept(this, context);
                 }
             }
             return null;
         }
 
-        private void appendToken(Expression leftExpression, String operator, int paramCount) {
+        /**
+         * Accepts only a direct parameter placeholder or a simple literal as a value operand; a
+         * subquery, function or nested expression would make the structured field/value pair false, so
+         * it returns {@code null} and forces the caller to degrade.
+         */
+        private @Nullable Operand parseOperand(@Nullable Expression expression) {
+            if (expression == null) {
+                return null;
+            }
+            try {
+                if (expression instanceof JdbcParameter) {
+                    return Operand.parameterOperand();
+                }
+                if (expression instanceof StringValue value) {
+                    return value.getValue() == null ? null : Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof LongValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof DoubleValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof BooleanValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof DateValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof TimeValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof TimestampValue value) {
+                    return Operand.literalOperand(value.getValue());
+                }
+                if (expression instanceof SignedExpression signed) {
+                    Operand inner = parseOperand(signed.getExpression());
+                    if (inner == null || inner.parameter() || !(inner.literalValue() instanceof Number number)) {
+                        return null;
+                    }
+                    if (signed.getSign() == '+') {
+                        return inner;
+                    }
+                    if (signed.getSign() != '-') {
+                        return null;
+                    }
+                    if (number instanceof Long longValue) {
+                        return Operand.literalOperand(-longValue);
+                    }
+                    if (number instanceof Double doubleValue) {
+                        return Operand.literalOperand(-doubleValue);
+                    }
+                    return null;
+                }
+                return null;
+            } catch (RuntimeException exception) {
+                return null;
+            }
+        }
+
+        private void appendToken(Expression leftExpression, String operator, List<Operand> operands,
+                                 boolean listValue) {
             if (!(leftExpression instanceof Column column)) {
                 markLossy(GXMyBatisListenerDegradeReasonEnums.NON_COLUMN_LEFT);
                 return;
@@ -424,7 +600,7 @@ public class GXMyBatisPlusUpdateEntityAspect {
             if (conditionTokens.stream().anyMatch(token -> CharSequenceUtil.equals(token.field(), field))) {
                 markLossy(GXMyBatisListenerDegradeReasonEnums.DUPLICATE_FIELD);
             }
-            conditionTokens.add(new ConditionToken(field, operator, Math.max(0, paramCount)));
+            conditionTokens.add(new ConditionToken(field, operator, List.copyOf(operands), listValue));
         }
 
         private void markLossy(GXMyBatisListenerDegradeReasonEnums reason) {
@@ -436,16 +612,6 @@ public class GXMyBatisPlusUpdateEntityAspect {
 
         private ConditionParseResult toResult() {
             return new ConditionParseResult(List.copyOf(conditionTokens), lossless, List.copyOf(degradeReasons));
-        }
-
-        private int countExpressionValues(Expression expression) {
-            if (ObjectUtil.isNull(expression)) {
-                return 0;
-            }
-            if (expression instanceof ExpressionList<?> expressionList) {
-                return expressionList.size();
-            }
-            return 1;
         }
     }
 }

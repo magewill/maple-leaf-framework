@@ -18,6 +18,7 @@ import cn.maple.core.datasource.listener.GXMyBatisSyncListener;
 import cn.maple.core.datasource.mapper.GXBaseMapper;
 import cn.maple.core.datasource.service.GXMybatisListenerService;
 import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
+import cn.maple.core.framework.dto.inner.condition.GXCondition;
 import cn.maple.core.framework.dto.inner.condition.GXConditionEQ;
 import cn.maple.core.framework.dto.inner.condition.GXConditionGE;
 import cn.maple.core.framework.dto.inner.condition.GXConditionLE;
@@ -27,6 +28,7 @@ import cn.maple.core.framework.dto.inner.condition.GXIgnoreDataFilterCondition;
 import cn.maple.core.framework.dto.inner.field.GXUpdateNumberField;
 import cn.maple.core.framework.event.GXBaseEvent;
 import cn.maple.core.framework.lang.GXReadOnlyPayloadUtils;
+import cn.maple.core.framework.util.GXCommonUtils;
 import cn.maple.core.framework.util.GXEventPublisherUtils;
 import cn.maple.core.framework.util.GXSpringContextUtils;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
@@ -46,6 +48,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionAttribute;
 
+import java.io.Serializable;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +60,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -594,6 +598,23 @@ class GXMyBatisListenerAspectRegressionTest {
     }
 
     @Test
+    void deleteAndUpdateFieldPointcutsMatchExactBaseMapperSignatures() throws Exception {
+        assertPointcutMatches(GXMyBatisPlusDeleteAspect.class,
+                GXBaseMapper.class.getMethod("deleteCondition", GXBaseQueryParamInnerDto.class));
+        assertPointcutMatches(GXMyBatisPlusDeleteSoftAspect.class,
+                GXBaseMapper.class.getMethod("deleteSoftCondition", GXBaseQueryParamInnerDto.class, List.class));
+        assertPointcutMatches(GXMyBatisPlusUpdateFieldAspect.class,
+                GXBaseMapper.class.getMethod("updateFieldByCondition", GXBaseQueryParamInnerDto.class, List.class));
+    }
+
+    private static void assertPointcutMatches(Class<?> aspectClass, Method method) throws Exception {
+        Around around = aspectClass.getDeclaredMethod("around", ProceedingJoinPoint.class).getAnnotation(Around.class);
+        AspectJExpressionPointcut pointcut = new AspectJExpressionPointcut();
+        pointcut.setExpression(around.value());
+        assertTrue(pointcut.matches(method, GXBaseMapper.class), aspectClass.getSimpleName());
+    }
+
+    @Test
     void updateEntityUsesWhereParameterNamesWhenSetValuesWereAddedFirst() {
         UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
         wrapper.set("name", "changed").eq("id", 7);
@@ -748,6 +769,198 @@ class GXMyBatisListenerAspectRegressionTest {
         updatedAt.setTime(2_000L);
 
         assertEquals(new Date(1_000L), ((Dict) parsed.get("keyValuePairs")).get("updatedAt"));
+    }
+
+    @Test
+    void updateEntityDegradesSubqueryConditionsInsteadOfFabricatingValues() {
+        UpdateWrapper<Object> inSubquery = new UpdateWrapper<>();
+        inSubquery.apply("id IN (SELECT owner_id FROM t_owner WHERE status = {0})", "active");
+        Dict parsedIn = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", inSubquery);
+
+        assertEquals(Boolean.FALSE, parsedIn.get("conditionLossless"));
+        assertTrue(((Dict) parsedIn.get("keyValuePairs")).isEmpty());
+        assertTrue(((List<?>) parsedIn.get("degradeReasons"))
+                .contains(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION));
+
+        UpdateWrapper<Object> subqueryRight = new UpdateWrapper<>();
+        subqueryRight.apply("status = (SELECT status FROM t_owner WHERE id = {0})", 7L);
+        Dict parsedRight = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", subqueryRight);
+
+        assertEquals(Boolean.FALSE, parsedRight.get("conditionLossless"));
+        assertTrue(((Dict) parsedRight.get("keyValuePairs")).isEmpty());
+
+        UpdateWrapper<Object> functionRight = new UpdateWrapper<>();
+        functionRight.apply("name = CONCAT({0})", "prefix");
+        Dict parsedFunction = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", functionRight);
+
+        assertEquals(Boolean.FALSE, parsedFunction.get("conditionLossless"));
+        assertTrue(((Dict) parsedFunction.get("keyValuePairs")).isEmpty());
+    }
+
+    @Test
+    void updateEntityDegradesWhenParserCannotCoverWholeCondition() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.eq("id", 7).last("LIMIT 1");
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.FALSE, parsed.get("conditionLossless"));
+        assertEquals(wrapper.getTargetSql(), parsed.getStr("rawWhereSql"));
+        assertEquals(List.of(GXMyBatisListenerDegradeReasonEnums.PARSE_ERROR), parsed.get("degradeReasons"));
+    }
+
+    @Test
+    void updateEntitySupportsLiteralOperandsWithoutFalseDegrade() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.apply("status = 'A'").eq("id", 7);
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.TRUE, parsed.get("conditionLossless"));
+        Dict keyValuePairs = (Dict) parsed.get("keyValuePairs");
+        assertEquals("A", keyValuePairs.get("status"));
+        assertEquals(7, keyValuePairs.get("id"));
+        Dict keyOperatorPairs = (Dict) parsed.get("keyOperatorPairs");
+        assertEquals("=", keyOperatorPairs.get("status"));
+        assertEquals("=", keyOperatorPairs.get("id"));
+    }
+
+    @Test
+    void updateEntityPublishesSingleElementInConditionAsList() {
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.in("type", List.of("A"));
+
+        Dict parsed = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(List.of("A"), ((Dict) parsed.get("keyValuePairs")).get("type"));
+    }
+
+    @Test
+    void updateEntityDefersSnapshotDegradeDecisionToStrictSnapshotScan() throws Exception {
+        Object customValue = new Object();
+        UpdateWrapper<Object> wrapper = new UpdateWrapper<>();
+        wrapper.eq("payload", customValue);
+        Dict source = ReflectionTestUtils.invokeMethod(updateEntityAspect, "parseWhereSQL", wrapper);
+
+        assertEquals(Boolean.TRUE, source.get("conditionLossless"));
+        assertEquals(Boolean.FALSE, source.get("snapshotDegraded"));
+        assertEquals(List.of(), source.get("degradeReasons"));
+        assertSame(customValue, ((Dict) source.get("keyValuePairs")).get("payload"));
+
+        GXMyBatisListenerProperties strictProperties = new GXMyBatisListenerProperties();
+        strictProperties.setStrictSnapshot(true);
+        AtomicReference<Dict> captured = new AtomicReference<>();
+        try (MockedStatic<GXEventPublisherUtils> eventPublisherMock = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            eventPublisherMock.when(() -> GXEventPublisherUtils.publishEvent(any())).thenAnswer(invocation -> {
+                GXBaseEvent<?> event = invocation.getArgument(0);
+                captured.set((Dict) event.getSource());
+                return null;
+            });
+            newEventPublisher(strictProperties).publish(new ChildAnnotatedMapperImpl(),
+                    ChildAnnotatedMapper.class.getMethod("insert", Object.class),
+                    GXModelEventNamingEnums.SYNC_UPDATE_ENTITY, GXModelEventNamingEnums.ASYNC_UPDATE_ENTITY, source);
+        }
+
+        assertEquals(Boolean.TRUE, captured.get().getBool("snapshotDegraded"));
+        assertTrue(((List<?>) captured.get().get("degradeReasons"))
+                .contains(GXMyBatisListenerDegradeReasonEnums.UNSNAPSHOTABLE_VALUE));
+    }
+
+    @Test
+    void strictSnapshotTreatsSerializablePojoAndMutableLeavesAsUnsnapshotable() throws Exception {
+        assertTrue(GXMyBatisListenerPayloadUtils.isUnsnapshotable(new SerializablePayloadPojo()));
+        assertTrue(GXMyBatisListenerPayloadUtils.isUnsnapshotable(new StringBuilder("mutable")));
+        assertTrue(GXMyBatisListenerPayloadUtils.isUnsnapshotable(new AtomicInteger(1)));
+        assertFalse(GXMyBatisListenerPayloadUtils.isUnsnapshotable(new Date(1_000L)));
+        assertFalse(GXMyBatisListenerPayloadUtils.isUnsnapshotable(List.of("immutable")));
+
+        GXMyBatisListenerProperties strictProperties = new GXMyBatisListenerProperties();
+        strictProperties.setStrictSnapshot(true);
+        AtomicReference<Dict> captured = new AtomicReference<>();
+        Dict source = Dict.create().set("payload", new SerializablePayloadPojo());
+        try (MockedStatic<GXEventPublisherUtils> eventPublisherMock = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            eventPublisherMock.when(() -> GXEventPublisherUtils.publishEvent(any())).thenAnswer(invocation -> {
+                GXBaseEvent<?> event = invocation.getArgument(0);
+                captured.set((Dict) event.getSource());
+                return null;
+            });
+            newEventPublisher(strictProperties).publish(new ChildAnnotatedMapperImpl(),
+                    ChildAnnotatedMapper.class.getMethod("insert", Object.class),
+                    GXModelEventNamingEnums.SYNC_SAVE_ENTITY, GXModelEventNamingEnums.ASYNC_SAVE_ENTITY, source);
+        }
+
+        assertEquals(Boolean.TRUE, captured.get().getBool("snapshotDegraded"));
+        assertTrue(((List<?>) captured.get().get("degradeReasons"))
+                .contains(GXMyBatisListenerDegradeReasonEnums.UNSNAPSHOTABLE_VALUE));
+    }
+
+    @Test
+    void batchMapperResolutionFailureIsIsolatedAndCounted() throws Throwable {
+        Method method = FailingGenericBatchService.class.getMethod("saveBatch", Collection.class);
+        ProceedingJoinPoint point = mockJoinPoint(new FailingGenericBatchService(), method);
+        Mockito.when(point.proceed()).thenReturn(true);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{List.of(Map.of("id", 1))});
+        long failedBefore = GXMyBatisListenerMetrics.snapshot().failed();
+
+        try (MockedStatic<GXCommonUtils> genericTypes = Mockito.mockStatic(GXCommonUtils.class)) {
+            genericTypes.when(() -> GXCommonUtils.getGenericClassType(any(), any()))
+                    .thenThrow(new IllegalStateException("generic resolution boom"));
+            Object result = assertDoesNotThrow(() -> saveBatchEntityAspect.around(point));
+            assertEquals(Boolean.TRUE, result);
+        }
+
+        assertEquals(failedBefore + 1L, GXMyBatisListenerMetrics.snapshot().failed());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void saveBatchPayloadCopiesSharedDateOnceAndDetachesMapKeys() throws Exception {
+        Method method = MethodAnnotatedBatchService.class.getMethod("saveBatch", Collection.class);
+        ProceedingJoinPoint point = mockJoinPoint(new MethodAnnotatedBatchService(), method);
+        Date sharedCreatedAt = new Date(1_000L);
+        Date mutableKey = new Date(2_000L);
+        Map<Object, Object> attributes = new HashMap<>();
+        attributes.put(mutableKey, "value");
+        Map<String, Object> first = new HashMap<>();
+        first.put("createdAt", sharedCreatedAt);
+        first.put("attributes", attributes);
+        Map<String, Object> second = new HashMap<>();
+        second.put("createdAt", sharedCreatedAt);
+        Mockito.when(point.getArgs()).thenReturn(new Object[]{List.of(first, second)});
+
+        Dict source = ReflectionTestUtils.invokeMethod(saveBatchEntityAspect, "handlePointArgs", point);
+
+        List<Dict> rows = (List<Dict>) source.get("batchEntities");
+        assertNotSame(sharedCreatedAt, rows.get(0).get("createdAt"));
+        assertSame(rows.get(0).get("createdAt"), rows.get(1).get("createdAt"),
+                "A shared Date must be copied once into the batch payload");
+        Map<?, ?> payloadAttributes = (Map<?, ?>) rows.get(0).get("attributes");
+        Object payloadKey = payloadAttributes.keySet().iterator().next();
+        assertNotSame(mutableKey, payloadKey, "Mutable map keys must not remain shared with the entity");
+        assertEquals(mutableKey, payloadKey);
+    }
+
+    @Test
+    void conditionPayloadDegradesBlankConditionFieldAndBlankRawCondition() {
+        @SuppressWarnings("unchecked")
+        GXCondition<Object> blankField = Mockito.mock(GXCondition.class);
+        Mockito.when(blankField.getFieldExpression()).thenReturn(" ");
+        Dict blankFieldPayload = GXMyBatisListenerPayloadUtils.conditionPayload(List.of(blankField));
+
+        assertEquals(Boolean.FALSE, blankFieldPayload.get("conditionLossless"));
+        assertTrue(((List<?>) blankFieldPayload.get("degradeReasons"))
+                .contains(GXMyBatisListenerDegradeReasonEnums.UNSUPPORTED_EXPRESSION));
+
+        Dict blankRawPayload = GXMyBatisListenerPayloadUtils.conditionPayload(List.of(blankRawCondition()));
+        assertEquals(Boolean.FALSE, blankRawPayload.get("conditionLossless"));
+        assertTrue(((List<?>) blankRawPayload.get("degradeReasons"))
+                .contains(GXMyBatisListenerDegradeReasonEnums.RAW_CONDITION));
+    }
+
+    private static GXConditionRaw blankRawCondition() {
+        GXConditionRaw rawCondition = Mockito.mock(GXConditionRaw.class);
+        Mockito.when(rawCondition.whereString()).thenReturn(" ");
+        return rawCondition;
     }
 
     @Test
@@ -1736,6 +1949,17 @@ class GXMyBatisListenerAspectRegressionTest {
         public Object saveBatch(Collection<?> entities) {
             return entities;
         }
+    }
+
+    private static class FailingGenericBatchService {
+        public Object saveBatch(Collection<?> entities) {
+            return entities;
+        }
+    }
+
+    private static class SerializablePayloadPojo implements Serializable {
+        private static final long serialVersionUID = 1L;
+        private int value = 1;
     }
 
     private interface PlainWriteMapper {

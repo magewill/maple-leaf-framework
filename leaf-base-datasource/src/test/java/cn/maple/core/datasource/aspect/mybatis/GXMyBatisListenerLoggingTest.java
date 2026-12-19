@@ -45,6 +45,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -415,6 +416,49 @@ class GXMyBatisListenerLoggingTest {
                 () -> "Every after-commit delivery must see the operation id: " + deliveredAtAfterCommit);
         assertNull(GXMyBatisListenerTaskContext.currentOperationId(),
                 "Operation id must be cleared once the transaction completed");
+    }
+
+    @Test
+    void twoWritesInSameTransactionKeepTheirOwnOperationIdsAndClearContext() throws Exception {
+        GXMyBatisListenerEventPublisher publisher = publisher(new GXMyBatisListenerProperties());
+        Method method = AsyncLogMapper.class.getMethod("insert", Object.class);
+        List<String> deliveredAtAfterCommit = new CopyOnWriteArrayList<>();
+        TransactionTemplate template = new TransactionTemplate(new StubTransactionManager());
+
+        try (MockedStatic<GXEventPublisherUtils> eventPublisher = Mockito.mockStatic(GXEventPublisherUtils.class)) {
+            eventPublisher.when(() -> GXEventPublisherUtils.publishEventAfterCommit(any())).thenAnswer(invocation -> {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == TransactionSynchronization.STATUS_COMMITTED) {
+                            String operationId = GXMyBatisListenerTaskContext.currentOperationId();
+                            deliveredAtAfterCommit.add(operationId == null ? "null" : operationId);
+                        }
+                    }
+                });
+                return null;
+            });
+
+            template.execute(status -> {
+                publisher.publish(new AsyncLogMapperImpl(), method,
+                        GXModelEventNamingEnums.SYNC_SAVE_ENTITY, GXModelEventNamingEnums.ASYNC_SAVE_ENTITY,
+                        Dict.create().set("id", 1));
+                publisher.publish(new AsyncLogMapperImpl(), method,
+                        GXModelEventNamingEnums.SYNC_SAVE_ENTITY, GXModelEventNamingEnums.ASYNC_SAVE_ENTITY,
+                        Dict.create().set("id", 2));
+                assertNotNull(GXMyBatisListenerTaskContext.currentOperationId(),
+                        "The latest write operation id stays visible while the transaction is open");
+                return null;
+            });
+        }
+
+        assertEquals(2, deliveredAtAfterCommit.size());
+        assertTrue(deliveredAtAfterCommit.get(0).startsWith("insert#"), deliveredAtAfterCommit.get(0));
+        assertTrue(deliveredAtAfterCommit.get(1).startsWith("insert#"), deliveredAtAfterCommit.get(1));
+        assertFalse(deliveredAtAfterCommit.get(0).equals(deliveredAtAfterCommit.get(1)),
+                () -> "Each write must publish with its own operation id: " + deliveredAtAfterCommit);
+        assertNull(GXMyBatisListenerTaskContext.currentOperationId(),
+                "The operation id must be restored to the pre-transaction value after completion");
     }
 
     @Test

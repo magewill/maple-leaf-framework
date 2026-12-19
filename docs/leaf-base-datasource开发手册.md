@@ -436,7 +436,7 @@ public class UserServiceImpl extends GXMyBatisBaseServiceImpl<UserMapper, UserEn
 | `saveBatchListener(Dict data)` | 批量保存 | 批次实体列表 |
 | `batchChangeListener(Dict data)` | 批量新增或更新（默认转调 `saveBatchListener`） | 批次实体列表 |
 
-载荷键：`entityData`、`updateFieldData`、`conditionFieldData`、`keyValuePairs`、`keyOperatorPairs`、`rawWhereSql`、`rawConditionSql`、`conditionLossless`、`degradeReasons`、`batchEntities`、`snapshotDegraded`、`snapshotScanTruncated`；另有 `operation`（仅更新、物理删除、批量三类事件写入被拦截的写方法名，其余事件不含该键）。字段口径以 `../specs/001-datasource` 为准。
+载荷键：`entityData`、`updateFieldData`、`conditionFieldData`、`keyValuePairs`、`keyOperatorPairs`、`rawWhereSql`、`rawConditionSql`、`conditionLossless`、`degradeReasons`、`batchEntities`、`snapshotDegraded`、`snapshotScanTruncated`；另有 `operation`（仅更新、物理删除、批量三类事件写入被拦截的写方法名，其余事件不含该键）。字段口径以 `../specs/001-datasource` 为准。`update(wrapper)` 无实体参数时 `entityData` 为空映射：`Dict`/`Map` 类型监听器收到空 `Dict`，实体类型监听器收到 `null`。
 
 ```java
 @Component
@@ -641,7 +641,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 | 操作 | 是否产生事件 | 说明 |
 | --- | --- | --- |
 | 单条插入 | 是 | 仅当影响行数 > 0 |
-| 按条件更新（`update(entity, wrapper)` / `update(wrapper)`） / 按主键更新 | 是 | 按主键更新无结构化条件，只有实体快照；`update(wrapper)` 无实体参数，`entityData` 为空，`wrapper.set(...)` 的 SET 字段不进入载荷 |
+| 按条件更新（`update(entity, wrapper)` / `update(wrapper)`） / 按主键更新 | 是 | 按主键更新无结构化条件，只有实体快照；`update(wrapper)` 无实体参数，`entityData` 为空，`wrapper.set(...)` 的 SET 字段不进入载荷（实体类型监听器收到 `null`，`Dict`/`Map` 类型监听器收到空 `Dict`） |
 | 指定字段更新 | 是 | 需提供更新字段列表 |
 | 条件软删除 | 是 | 含条件字段与调用方显式传入的更新字段；框架追加的逻辑删除列不在载荷内 |
 | **按条件物理删除** | 是 | 仅拦截 `deleteCondition` |
@@ -665,7 +665,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, OrderEntity> impl
 
 | 配置键 | 默认值 | 作用 |
 | --- | --- | --- |
-| `maple.framework.enable.mybatis-listener` | `true` | 整体开关；关闭后不解析声明、不构造事件 |
+| `maple.framework.enable.mybatis-listener` | `true` | 整体开关；关闭后不解析声明、不构造事件。监听器 Bean 始终注册，开关在发布时判断，可在运行期切换 |
 | `maple.framework.enable.mybatis-listener-async` | `true` | 关闭后异步声明退化为同步执行 |
 | `maple.framework.mybatis.listener.deduplicate` | `true` | 同一监听器同操作去重 |
 | `maple.framework.mybatis.listener.propagate-exception` | `false` | 同步回调异常是否抛回业务调用方（旧行为）；异步回调始终隔离 |
@@ -1702,6 +1702,7 @@ try {
 #### 3.8.1 相关类
 
 - `GXMybatisPlusRedissonCache`：基于Redisson实现的MyBatis二级缓存
+- `GXLoggingRedisCache`：在 `GXMybatisPlusRedissonCache` 外包一层 MyBatis `LoggingCache`，并透传 `getReadWriteLock()`
 - `GXMyBatisPlusConfig`：MyBatis-Plus配置类，包含缓存配置
 
 #### 3.8.2 工作原理
@@ -1766,17 +1767,19 @@ public class UserServiceImpl extends GXMyBatisBaseServiceImpl<UserMapper, UserEn
 
 #### 3.8.4 高级特性
 
-1. **自定义缓存键生成**：通过MD5处理缓存键，减少内存占用
+1. **缓存键生成与作用域隔离**：键先按应用名（`spring.application.name`，存在时）和当前动态数据源（`GXDynamicContextHolder.peek()`，存在时）加前缀，再按长度编码：
 
 ```java
-// GXMybatisPlusRedissonCache内部实现
-private String getStringKey(Object key) {
-    // 使用MD5处理缓存键，减少内存占用
-    return DigestUtils.md5DigestAsHex(key.toString().getBytes());
-}
+// 作用域前缀：app:<applicationName>:ds:<dataSourceName>:<原始 key>
+// 短键（<=64 字符）：k:<作用域后的原始键>
+// 长键：h:<SHA-256 十六进制摘要>
 ```
 
-2. **缓存过期时间控制**：通过`@CacheNamespace`的`flushInterval`属性控制缓存过期时间
+- 同一 Mapper 在不同动态数据源之间使用不同缓存键；同时使用 `clear()` 时按整个 mapper 命名空间清理。
+- 原始键与摘要键使用不同前缀，避免短键恰好等于其他长键摘要的碰撞；不再使用 MD5。
+- 应用名、数据源作用域或键格式变更会使旧缓存条目自然失效；多个应用共享同一 Redis DB 时仍建议为缓存使用独立数据库或统一命名空间。
+
+2. **缓存过期时间控制**：通过 Mapper 接口上的 `@CacheNamespace(flushInterval = ...)` 毫秒值设置**逐条缓存条目的 TTL**（不是 MyBatis 原生的整命名空间定时清空）；未配置或 `flushInterval <= 0` 时不过期。超过 `Integer.MAX_VALUE` 毫秒的间隔自动换算为秒级 TTL，超过秒级上限时截断为最大值并告警。
 
 ```java
 @CacheNamespace(
@@ -1785,7 +1788,16 @@ private String getStringKey(Object key) {
 )
 ```
 
-3. **选择性缓存**：对于特定方法禁用缓存
+- `flushInterval` 仅从 Mapper 类上的 `@CacheNamespace` 注解读取；XML `<cache flushInterval="...">`、`@CacheNamespaceRef` 或非类命名空间无法解析注解时，缓存条目不过期。
+- 加载 Mapper 类时不会触发其静态初始化（`Class.forName(..., false, ...)`），并优先使用线程上下文类加载器。
+
+3. **失败语义**：
+
+- `getObject` / `putObject` 失败采用 fail-open：记录日志并退化为缓存未命中/跳过写入，不阻断数据库查询。
+- `clear` / `removeObject` 失败采用 fail-closed：标记待补偿清理并抛出 MyBatis `CacheException`；后续读/写会先重试清理整个命名空间，清理成功前不读取或写入 Redis 缓存，避免继续返回旧数据。
+- `GXRedissonCacheService` 不存在或客户端不可用时，每个缓存实例只输出一次告警，并在退避窗口后重新尝试解析；`getReadWriteLock()` 返回 `null`（MyBatis 默认行为）而不抛异常。
+
+4. **选择性缓存**：对于特定方法禁用缓存
 
 ```java
 @Mapper
@@ -2074,11 +2086,12 @@ public void complexOperation() {
 **问题**：使用 MyBatis 二级缓存但缓存不生效或出现脏数据。
 
 **解决方案**：
-1. 确保 Redisson 客户端和缓存服务正确配置
-2. 检查 Mapper 接口是否正确添加了 `@CacheNamespace` 注解
-3. 确认实体类实现了 `Serializable` 接口
-4. 对于频繁变化的数据，考虑禁用缓存或设置较短的过期时间
-5. 在多实例部署环境中，确保使用分布式缓存（如 Redis）而非本地缓存
+1. 确保 Redisson 客户端和缓存服务正确配置；服务不可用时应用会输出一次告警并退化到数据库读取，`clear` / `removeObject` 会抛出 `CacheException`
+2. 检查 Mapper 接口是否正确添加了 `@CacheNamespace` 注解；`flushInterval` 仅支持注解配置，逐条 TTL 到期，XML `<cache>` 配置不生效
+3. 确认缓存值能被 Redisson 当前使用的 Codec 序列化/反序列化（框架默认 `JsonJacksonCodec` 要求 Jackson 兼容；使用 Java 序列化 Codec 时才要求 `Serializable`）
+4. 对于频繁变化的数据，考虑禁用缓存或设置较短的过期时间；缓存失效失败会抛错并补偿清理，不要吞掉该异常
+5. 在多实例部署环境中，确保使用分布式缓存（如 Redis）而非本地缓存；同一 Mapper 跨动态数据源时键已按当前数据源隔离，多个应用共享同一 Redis DB 时仍建议使用独立数据库或统一命名空间
+6. 避免对跨动态数据源路由的 Mapper 使用过大且无过期的缓存；可通过 `getReadWriteLock()` 获取分布式锁，但 Redis 不可用时该方法返回 `null`
 
 ### 6.5 多租户数据隔离问题
 

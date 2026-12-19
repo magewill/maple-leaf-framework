@@ -52,7 +52,12 @@ class GXSeataDynamicDataSourceConfigTest {
 
     @Test
     void logMessagesStayAsciiOnly() throws Exception {
-        Path source = Path.of("src/main/java/cn/maple/seata/config/GXSeataDynamicDataSourceConfig.java");
+        Path relativeSource = Path.of("src/main/java/cn/maple/seata/config/GXSeataDynamicDataSourceConfig.java");
+        Path workingDirectory = Path.of("").toAbsolutePath();
+        Path source = Files.exists(workingDirectory.resolve(relativeSource))
+                ? workingDirectory.resolve(relativeSource)
+                : workingDirectory.resolve("leaf-base-seata").resolve(relativeSource);
+        assertThat(source).exists();
         String content = Files.readString(source);
 
         List<String> nonAsciiLogLines = content.lines()
