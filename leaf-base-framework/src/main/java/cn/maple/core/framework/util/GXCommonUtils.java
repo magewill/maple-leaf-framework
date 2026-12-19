@@ -89,8 +89,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 public final class GXCommonUtils {
-    private static final String MAP_STR_FORMAT_REGULAR = "\\{(.+?)=(.+?)(, (.+?)=(.+?))*\\}";
-
     private static final String BASE64_FORMAT_REGULAR = "^[A-Za-z0-9+/]*={0,2}$";
 
     private static final String DEFAULT_PARENT_METHOD_NAME = "getParentId";
@@ -219,8 +217,12 @@ public final class GXCommonUtils {
             }
             if (ClassUtil.isSimpleValueType(clazzType)) {
                 // 简单类型不做 JSON 兜底，因此"属性存在但转换失败"必须显式处理，不能静默返回类型默认值
-                if (conversionFailure != null && environment.getProperty(key, String.class) != null) {
-                    return handleConversionFailure(key, clazzType, conversionFailure, fallbackSupplier, throwOnConversionFailure);
+                String rawValue = environment.getProperty(key, String.class);
+                if (rawValue != null) {
+                    Exception failure = conversionFailure != null
+                            ? conversionFailure
+                            : new IllegalArgumentException("Property value is empty or not convertible");
+                    return handleConversionFailure(key, clazzType, failure, fallbackSupplier, throwOnConversionFailure);
                 }
                 return fallbackSupplier.get();
             }
@@ -252,9 +254,9 @@ public final class GXCommonUtils {
             // 因此按契约回退到默认值。注意：throwOnConversionFailure 只影响日志级别，
             // 不会让这个分支抛异常——真正的转换失败在上面的 handleConversionFailure 里处理
             if (throwOnConversionFailure) {
-                log.error("Failed to get property: key={}, error={}", key, e.getMessage(), e);
+                log.error("Failed to get property: key={}, errorType={}", key, e.getClass().getName(), sanitizeFailure(e));
             } else {
-                log.warn("Failed to get property, use default value: key={}, error={}", key, e.getMessage());
+                log.warn("Failed to get property, use default value: key={}, errorType={}", key, e.getClass().getName(), sanitizeFailure(e));
             }
             return fallbackSupplier.get();
         }
@@ -262,12 +264,24 @@ public final class GXCommonUtils {
 
     private static <R> @Nullable R handleConversionFailure(String key, Class<R> clazzType, Exception failure,
                                                            Supplier<R> fallbackSupplier, boolean throwOnConversionFailure) {
+        final RuntimeException sanitizedFailure = sanitizeFailure(failure);
         if (throwOnConversionFailure) {
-            log.error("Failed to convert property: key={}, type={}, error={}", key, clazzType.getName(), failure.getMessage());
-            throw new GXConvertException("Property conversion failed", failure);
+            log.error("Failed to convert property: key={}, type={}, errorType={}",
+                    key, clazzType.getName(), failure.getClass().getName(), sanitizedFailure);
+            throw new GXConvertException("Property conversion failed", sanitizedFailure);
         }
-        log.warn("Failed to convert property, use default value: key={}, type={}, error={}", key, clazzType.getName(), failure.getMessage());
+        log.warn("Failed to convert property, use default value: key={}, type={}, errorType={}",
+                key, clazzType.getName(), failure.getClass().getName(), sanitizedFailure);
         return fallbackSupplier.get();
+    }
+
+    /**
+     * 保留异常类型与堆栈用于诊断，丢弃可能携带配置原值的原始消息，避免敏感值进入日志或异常链。
+     */
+    private static RuntimeException sanitizeFailure(Exception failure) {
+        final RuntimeException sanitized = new RuntimeException(failure.getClass().getName());
+        sanitized.setStackTrace(failure.getStackTrace());
+        return sanitized;
     }
 
     public static String getActiveProfile() {
@@ -381,7 +395,8 @@ public final class GXCommonUtils {
      * 不会被包装成 {@link GXConvertException}，以保证上层能按业务码处理。
      *
      * @return {@code source} 为 {@code null} 时返回 {@code null}
-     * @throws GXConvertException 目标类型无法实例化或拷贝过程失败
+     * @throws GXConvertException 目标类型无法实例化、目标为 {@link Collection}（批量转换请使用
+     *                            {@link #convertSourceListToTargetList(Collection, Class)}）或拷贝过程失败
      */
     public static <S, T> @Nullable T convertSourceToTarget(@Nullable S source, Class<T> tClass, @Nullable String methodName, @Nullable CopyOptions copyOptions, @Nullable Object extraData) {
         if (Objects.isNull(source)) {
@@ -400,12 +415,22 @@ public final class GXCommonUtils {
             }
         }
 
+        if (Collection.class.isAssignableFrom(tClass)) {
+            throw new GXConvertException("Collection target type is not supported: " + tClass.getName()
+                    + ", use convertSourceListToTargetList instead");
+        }
+
         final String resolvedMethodName = CharSequenceUtil.isBlank(methodName)
                 ? GXCommonConstant.DEFAULT_CUSTOMER_PROCESS_METHOD_NAME : methodName;
         final Object resolvedExtraData = Objects.isNull(extraData) ? Dict.create() : extraData;
 
         try {
-            T target = ReflectUtil.newInstanceIfPossible(tClass);
+            final T target;
+            try {
+                target = ReflectUtil.newInstanceIfPossible(tClass);
+            } catch (Exception e) {
+                throw new GXConvertException("Cannot create target type instance: " + tClass.getName(), e);
+            }
             if (target == null) {
                 throw new GXConvertException("Cannot create target type instance: " + tClass.getName());
             }
@@ -468,11 +493,11 @@ public final class GXCommonUtils {
      * @return 始终返回<b>可变</b>的 {@link ArrayList}，空输入返回空的可变列表
      */
     public static <R> List<R> convertSourceListToTargetList(@Nullable Collection<?> collection, Class<R> tClass, @Nullable String methodName, @Nullable CopyOptions copyOptions, @Nullable Object extraData) {
-        if (CollUtil.isEmpty(collection)) {
-            return new ArrayList<>(0);
-        }
         if (tClass == null) {
             throw new IllegalArgumentException("Target type must not be null");
+        }
+        if (CollUtil.isEmpty(collection)) {
+            return new ArrayList<>(0);
         }
 
         return collection.stream()
@@ -523,8 +548,8 @@ public final class GXCommonUtils {
             Method method = findMethod(object.getClass(), resolvedMethodName, paramTypes);
 
             if (method == METHOD_NOT_FOUND) {
-                log.debug("Method not found, reflection call skipped: target={}.{}, params={}",
-                        object.getClass().getSimpleName(), resolvedMethodName, Arrays.toString(resolvedParams));
+                log.debug("Method not found, reflection call skipped: target={}.{}, paramTypes={}",
+                        object.getClass().getSimpleName(), resolvedMethodName, Arrays.toString(paramTypes));
                 return null;
             }
 
@@ -542,7 +567,7 @@ public final class GXCommonUtils {
                     ? packVarArgs(coercedParams, method) : coercedParams;
             return method.invoke(object, invokeParams);
         } catch (Exception ex) {
-            return handleReflectionException(ex, object, resolvedMethodName, resolvedParams);
+            return handleReflectionException(ex, object, resolvedMethodName);
         }
     }
 
@@ -691,8 +716,18 @@ public final class GXCommonUtils {
         if (score < best.score()) {
             return new MethodMatch(candidate, score);
         }
-        if (score == best.score() && score != Integer.MAX_VALUE && isMoreSpecific(candidate, best.method())) {
-            return new MethodMatch(candidate, score);
+        if (score == best.score() && score != Integer.MAX_VALUE) {
+            final Method current = best.method();
+            if (current == null) {
+                return new MethodMatch(candidate, score);
+            }
+            // 与声明顺序无关的确定性约束：同分时固定参数方法优先于可变参数方法
+            if (candidate.isVarArgs() != current.isVarArgs()) {
+                return candidate.isVarArgs() ? best : new MethodMatch(candidate, score);
+            }
+            if (isMoreSpecific(candidate, current)) {
+                return new MethodMatch(candidate, score);
+            }
         }
         return best;
     }
@@ -860,16 +895,16 @@ public final class GXCommonUtils {
         return type;
     }
 
-    private static Object handleReflectionException(Exception e, Object object, String methodName, Object[] params) {
+    private static Object handleReflectionException(Exception e, Object object, String methodName) {
         switch (e) {
             case GXBusinessException businessException -> throw businessException;
             case InvocationTargetException ite -> {
-                throw unwrapInvocationTargetException(ite, object, methodName, params);
+                throw unwrapInvocationTargetException(ite, object, methodName);
             }
             case UtilException utilException -> {
                 Throwable cause = utilException.getCause();
                 if (cause instanceof InvocationTargetException ite) {
-                    throw unwrapInvocationTargetException(ite, object, methodName, params);
+                    throw unwrapInvocationTargetException(ite, object, methodName);
                 }
                 log.error("Unexpected reflection utility exception: {}", utilException.getMessage());
                 throw utilException;
@@ -889,7 +924,7 @@ public final class GXCommonUtils {
         }
     }
 
-    private static RuntimeException unwrapInvocationTargetException(InvocationTargetException exception, Object object, String methodName, Object[] params) {
+    private static RuntimeException unwrapInvocationTargetException(InvocationTargetException exception, Object object, String methodName) {
         Throwable targetException = exception.getTargetException();
         if (targetException instanceof GXBeanValidateException beanValidateException) {
             return beanValidateException;
@@ -899,9 +934,8 @@ public final class GXCommonUtils {
         }
         String exceptionMessage = CharSequenceUtil.isEmpty(targetException.getMessage())
                 ? "Reflection invocation failed" : targetException.getMessage();
-        log.error("Reflection invocation failed: target={}.{}, params={}, errorMessage={}, error={}",
-                object.getClass().getSimpleName(), methodName, Arrays.toString(params),
-                exceptionMessage, targetException);
+        log.error("Reflection invocation failed: target={}.{}, errorMessage={}, error={}",
+                object.getClass().getSimpleName(), methodName, exceptionMessage, targetException);
         return new GXBusinessException(exceptionMessage, Optional.ofNullable(targetException.getCause()).orElse(targetException));
     }
 
@@ -1115,13 +1149,11 @@ public final class GXCommonUtils {
             log.debug("Target type is null, skip string conversion");
             return null;
         }
-        if (ReUtil.isMatch(MAP_STR_FORMAT_REGULAR, str)) {
+        if (isMapStyleString(str)) {
             try {
                 return Convert.convert(targetClazz, parseMapStyleString(str));
             } catch (Exception ex) {
-                // 原始值可能含连接串/口令，只放在 debug
-                log.warn("Failed to convert map-style string: error={}", ex.getMessage());
-                log.debug("Map-style string conversion detail: rawValue={}", str);
+                log.warn("Failed to convert map-style string: errorType={}", ex.getClass().getName());
                 return null;
             }
         }
@@ -1130,12 +1162,10 @@ public final class GXCommonUtils {
             try {
                 return JSONUtil.toBean(str, targetClazz);
             } catch (ConvertException ex) {
-                log.warn("Failed to convert JSON string: error={}", ex.getMessage());
-                log.debug("JSON string conversion detail: rawValue={}", str);
+                log.warn("Failed to convert JSON string: errorType={}", ex.getClass().getName());
                 return null;
             } catch (Exception ex) {
-                log.warn("Unexpected JSON conversion failure: error={}", ex.getMessage());
-                log.debug("JSON string conversion detail: rawValue={}", str);
+                log.warn("Unexpected JSON conversion failure: errorType={}", ex.getClass().getName());
                 return null;
             }
         }
@@ -1143,9 +1173,32 @@ public final class GXCommonUtils {
         try {
             return Convert.convert(targetClazz, str);
         } catch (Exception ex) {
-            log.debug("Direct string conversion failed, rawValue={}", str);
+            log.debug("Direct string conversion failed: errorType={}", ex.getClass().getName());
             return null;
         }
+    }
+
+    /**
+     * 线性判定 {@code {k=v}} 形态，语义与旧版嵌套量词正则等价：
+     * 首尾为花括号、内部不含正则行终止符，且存在两侧都有内容的 {@code =}。
+     * 不使用正则匹配，避免嵌套量词在畸形输入上产生指数级回溯。
+     */
+    private static boolean isMapStyleString(String str) {
+        final int length = str.length();
+        if (length < 5 || str.charAt(0) != '{' || str.charAt(length - 1) != '}') {
+            return false;
+        }
+        boolean hasValidEquals = false;
+        for (int i = 1; i < length - 1; i++) {
+            final char current = str.charAt(i);
+            if (current == '\n' || current == '\r' || current == '\u0085' || current == '\u2028' || current == '\u2029') {
+                return false;
+            }
+            if (current == '=' && i >= 2 && i <= length - 3) {
+                hasValidEquals = true;
+            }
+        }
+        return hasValidEquals;
     }
 
     private static Map<String, Object> parseMapStyleString(String str) {
@@ -1245,6 +1298,7 @@ public final class GXCommonUtils {
             log.debug("URL must not be empty");
             return -1;
         }
+        final String sanitizedUrl = sanitizeUrlForLog(urlString);
 
         try {
             HttpRequest request = HttpUtil.createRequest(cn.hutool.http.Method.GET, urlString);
@@ -1253,16 +1307,40 @@ public final class GXCommonUtils {
                 int responseCode = response.getStatus();
 
                 if (responseCode == HttpStatus.HTTP_OK) {
-                    log.debug("URL reachable: {}", urlString);
+                    log.debug("URL reachable: {}", sanitizedUrl);
                     return HttpStatus.HTTP_OK;
                 }
-                log.debug("URL unreachable: statusCode={}, url={}", responseCode, urlString);
+                log.debug("URL unreachable: statusCode={}, url={}", responseCode, sanitizedUrl);
                 return responseCode;
             }
         } catch (Exception e) {
-            log.error("Failed to reach URL: url={}, error={}", urlString, e.getMessage(), e);
+            log.error("Failed to reach URL: url={}, errorType={}", sanitizedUrl, e.getClass().getName(), sanitizeFailure(e));
         }
         return -1;
+    }
+
+    /**
+     * 日志中使用的 URL 仅保留协议、主机与路径，去掉 userInfo、查询参数与片段，避免泄露令牌类参数。
+     */
+    private static String sanitizeUrlForLog(String url) {
+        int cutIndex = url.length();
+        final int queryIndex = url.indexOf('?');
+        if (queryIndex >= 0) {
+            cutIndex = Math.min(cutIndex, queryIndex);
+        }
+        final int fragmentIndex = url.indexOf('#');
+        if (fragmentIndex >= 0) {
+            cutIndex = Math.min(cutIndex, fragmentIndex);
+        }
+        String sanitized = url.substring(0, cutIndex);
+        final int schemeIndex = sanitized.indexOf("://");
+        if (schemeIndex >= 0) {
+            final int userInfoIndex = sanitized.indexOf('@', schemeIndex + 3);
+            if (userInfoIndex >= 0) {
+                sanitized = sanitized.substring(0, schemeIndex + 3) + sanitized.substring(userInfoIndex + 1);
+            }
+        }
+        return sanitized;
     }
 
     public static String generateHmac(Object data, String secret) {

@@ -1,6 +1,7 @@
 package cn.maple.core.framework.util;
 
 import cn.maple.core.framework.event.GXBaseEvent;
+import cn.maple.core.framework.exception.GXBusinessException;
 import com.google.common.eventbus.AsyncEventBus;
 import com.google.common.eventbus.EventBus;
 import com.google.common.eventbus.Subscribe;
@@ -16,7 +17,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Method;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -232,9 +233,77 @@ class GXEventPublisherUtilsTest {
         assertEquals(1, selectedSecondListener.getCount());
     }
 
-    @SuppressWarnings("unchecked")
+    @Test
+    void shouldRejectNullEventConsistentlyWithAndWithoutTransaction() {
+        assertThrows(IllegalArgumentException.class, () -> GXEventPublisherUtils.publishEvent(null));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        assertThrows(IllegalArgumentException.class, () -> GXEventPublisherUtils.publishEventAfterCommit(null));
+        assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
+    }
+
+    @Test
+    void shouldFailWithBusinessExceptionWhenApplicationContextUnavailable() {
+        try (MockedStatic<GXSpringContextUtils> mocked = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            mocked.when(GXSpringContextUtils::getApplicationContext).thenReturn(null);
+
+            assertThrows(GXBusinessException.class,
+                    () -> GXEventPublisherUtils.publishEvent(new GXBaseEvent<>("event")));
+        }
+    }
+
+    @Test
+    void shouldRejectNullUnregisterArguments() {
+        assertThrows(IllegalArgumentException.class,
+                () -> GXEventPublisherUtils.unregisterGuavaAsyncEventObserver((Object) null));
+        assertThrows(IllegalArgumentException.class,
+                () -> GXEventPublisherUtils.unregisterGuavaSyncEventObserver((Object) null));
+        assertThrows(IllegalArgumentException.class,
+                () -> GXEventPublisherUtils.unregisterGuavaAsyncEventObserver((Class<?>) null));
+        assertThrows(IllegalArgumentException.class,
+                () -> GXEventPublisherUtils.unregisterGuavaSyncEventObserver((Class<?>) null));
+    }
+
+    @Test
+    void shouldUnregisterListenerRegisteredDirectlyOnBus() {
+        EventBus syncEventBus = new EventBus();
+        TestListener listener = new TestListener();
+        syncEventBus.register(listener);
+        springContextUtils = Mockito.mockStatic(GXSpringContextUtils.class);
+        springContextUtils.when(() -> GXSpringContextUtils.getBean("eventBus", EventBus.class)).thenReturn(syncEventBus);
+
+        GXEventPublisherUtils.unregisterGuavaSyncEventObserver(listener);
+        syncEventBus.post(new GXBaseEvent<>("event"));
+
+        assertEquals(0, listener.getCount());
+    }
+
+    @Test
+    void shouldInvokeEachDistinctListenerInstanceOfSameClass() {
+        EventBus syncEventBus = new EventBus();
+        TestListener firstListener = new TestListener();
+        TestListener secondListener = new TestListener();
+        springContextUtils = Mockito.mockStatic(GXSpringContextUtils.class);
+        springContextUtils.when(() -> GXSpringContextUtils.getBean("eventBus", EventBus.class)).thenReturn(syncEventBus);
+
+        GXEventPublisherUtils.publishGuavaSyncEvent(new GXBaseEvent<>("event"), firstListener);
+        GXEventPublisherUtils.publishGuavaSyncEvent(new GXBaseEvent<>("event"), secondListener);
+
+        assertEquals(2, firstListener.getCount());
+        assertEquals(1, secondListener.getCount());
+    }
+
+    @Test
+    void shouldSanitizeAllControlCharactersInEventMetadata() throws Exception {
+        Method sanitize = GXEventPublisherUtils.class.getDeclaredMethod("sanitizeEventMetadata", String.class);
+        sanitize.setAccessible(true);
+
+        assertEquals("a b c d e", sanitize.invoke(null, "a\nb\tc\u001bd\u2028e"));
+    }
+
     private void clearRegisterCache() {
-        ConcurrentHashMap<String, Boolean> cache = (ConcurrentHashMap<String, Boolean>) ReflectionTestUtils.getField(
+        Map<?, ?> cache = (Map<?, ?>) ReflectionTestUtils.getField(
                 GXEventPublisherUtils.class,
                 "EVENT_BUS_REGISTER_CACHE"
         );
@@ -280,12 +349,12 @@ class GXEventPublisherUtilsTest {
     }
 
     private int resolveRegisterStripe(EventBus eventBus, Object listener) {
-        String key = System.identityHashCode(eventBus) + ":" + System.identityHashCode(listener) + ":" + listener.getClass().getName();
+        int identityHash = System.identityHashCode(eventBus) * 31 + System.identityHashCode(listener);
         Integer stripeSize = (Integer) ReflectionTestUtils.getField(GXEventPublisherUtils.class, "REGISTER_LOCK_STRIPE_SIZE");
         if (stripeSize == null || stripeSize <= 0) {
             throw new IllegalStateException("Missing register stripe size");
         }
-        return (key.hashCode() & Integer.MAX_VALUE) % stripeSize;
+        return (identityHash & Integer.MAX_VALUE) % stripeSize;
     }
 
     static class TestListener {

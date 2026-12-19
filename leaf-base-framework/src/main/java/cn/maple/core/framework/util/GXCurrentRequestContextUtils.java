@@ -34,43 +34,6 @@ public class GXCurrentRequestContextUtils {
 
     private static final int MAX_INPUT_LENGTH = 1024 * 1024;
 
-    private static final Set<String> ALLOWED_TAGS = Set.of(
-            "p", "br", "b", "i", "u", "strong", "em", "span", "div",
-            "ul", "ol", "li", "table", "tr", "td", "th", "thead", "tbody",
-            "h1", "h2", "h3", "h4", "h5", "h6", "a", "img"
-    );
-
-    private static final Set<String> ALLOWED_ATTRIBUTES = Set.of(
-            "href", "src", "alt", "title", "style", "class", "id", "align", "width", "height"
-    );
-
-    private static final Pattern[] XSS_PATTERNS = {
-            Pattern.compile("<\\s*script\\b[^>]*>(.*?)<\\s*/\\s*script\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("on\\w+\\s*=\\s*\"[^\"]*\"", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("on\\w+\\s*=\\s*'[^']*'", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("on\\w+\\s*=\\s*`[^`]*`", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("javascript\\s*:", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("vbscript\\s*:", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("data\\s*:[^\\s]*,", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*iframe[^>]*>(.*?)<\\s*/\\s*iframe\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*frame[^>]*>(.*?)<\\s*/\\s*frame\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*object[^>]*>(.*?)<\\s*/\\s*object\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*embed[^>]*>(.*?)<\\s*/\\s*embed\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("eval\\((.*?)\\)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("Function\\((.*?)\\)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("expression\\((.*?)\\)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("&#x[0-9a-fA-F]{2,4};?", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("&#[0-9]{2,4};?", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*svg[^>]*>.*?<\\s*/\\s*svg\\s*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*img[^>]*\\bonerror\\s*=[^>]*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<\\s*meta[^>]*>", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("style\\s*=\\s*['\"][^'\"]*expression\\([^'\"]*\\)[^'\"]*['\"]", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("<!--.*?-->", Pattern.DOTALL)
-    };
-
-    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<([a-zA-Z][a-zA-Z0-9]*)\\b[^>]*>", Pattern.CASE_INSENSITIVE);
-    private static final Pattern HTML_ATTRIBUTE_PATTERN = Pattern.compile("\\b([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*['\"][^'\"]*['\"]", Pattern.CASE_INSENSITIVE);
-
     private static final int MAX_IP_LENGTH = 45;
 
     private static final Pattern IPV4_PATTERN = Pattern.compile(
@@ -110,6 +73,19 @@ public class GXCurrentRequestContextUtils {
             .expireAfterAccess(Duration.ofMillis(RATE_LIMIT_WINDOW_MILLIS))
             .maximumSize(MAX_TRACKED_CLIENTS)
             .build();
+
+    private static final Pattern SQL_SELECT_PATTERN = Pattern.compile("(?i)\\bselect\\b");
+    private static final Pattern SQL_FROM_PATTERN = Pattern.compile("(?i)\\bfrom\\b");
+    private static final Pattern SQL_UPDATE_PATTERN = Pattern.compile("(?i)\\bupdate\\b");
+    private static final Pattern SQL_SET_PATTERN = Pattern.compile("(?i)\\bset\\b");
+    private static final List<Pattern> SQL_INJECTION_PATTERNS = List.of(
+            Pattern.compile("(?i)\\binsert\\s+into\\b"),
+            Pattern.compile("(?i)\\bdelete\\s+from\\b"),
+            Pattern.compile("(?i)\\bdrop\\s+table\\b"),
+            Pattern.compile("(?i)\\btruncate\\s+table\\b"),
+            Pattern.compile("(?i)\\bunion\\s+select\\b"),
+            Pattern.compile("(?i)\\bexec(?:ute)?\\s*\\(")
+    );
 
     private GXCurrentRequestContextUtils() {
     }
@@ -474,6 +450,10 @@ public class GXCurrentRequestContextUtils {
         if (CharSequenceUtil.isBlank(ipStr)) {
             return false;
         }
+        if (!isValidIP(ipStr)) {
+            LOG.warn("Invalid IP address format: ipLength={}", ipStr.length());
+            throw new GXBusinessException("Invalid IP address", HttpStatus.HTTP_INTERNAL_ERROR);
+        }
 
         try {
             InetAddress inetAddress = InetAddress.getByName(ipStr);
@@ -484,8 +464,8 @@ public class GXCurrentRequestContextUtils {
 
             return isInternalV4IP(inetAddress.getAddress());
         } catch (UnknownHostException e) {
-            LOG.error("Invalid IP address: {}", ipStr, e);
-            throw new GXBusinessException("Invalid IP address: " + ipStr, HttpStatus.HTTP_INTERNAL_ERROR);
+            LOG.warn("Failed to resolve IP address: ipLength={}, errorType={}", ipStr.length(), e.getClass().getName());
+            throw new GXBusinessException("Invalid IP address", HttpStatus.HTTP_INTERNAL_ERROR);
         }
     }
 
@@ -501,9 +481,16 @@ public class GXCurrentRequestContextUtils {
                 || inetAddr.isMulticastAddress();
     }
 
+    /**
+     * 线性 HTML 转义：单次扫描转义 {@code & < > " '}，不删除输入内容。
+     *
+     * <p>对已转义文本再次调用会重复转义（非幂等）；调用方需保证不在同一输出链路上重复转义。</p>
+     *
+     * @throws IllegalArgumentException 输入长度超过 {@code MAX_INPUT_LENGTH}
+     */
     public static String filterXSS(String input) {
         if (CharSequenceUtil.isBlank(input)) {
-            LOG.debug("Input is blank, return directly: {}", input);
+            LOG.debug("Input is blank, return directly");
             return input;
         }
 
@@ -512,78 +499,7 @@ public class GXCurrentRequestContextUtils {
             throw new IllegalArgumentException("Input length exceeds max limit: " + MAX_INPUT_LENGTH);
         }
 
-        LOG.debug("Start filtering XSS: input={}", input);
-
-        String result = input;
-        for (Pattern pattern : XSS_PATTERNS) {
-            result = pattern.matcher(result).replaceAll("");
-        }
-
-        result = cleanHtmlTagsAndAttributes(result);
-
-        result = encodeHtmlEntities(result);
-
-        LOG.debug("XSS filtering completed: result={}", result);
-        return result;
-    }
-
-    private static String cleanHtmlTagsAndAttributes(String input) {
-        if (!input.contains("<") || !input.contains(">")) {
-            return input;
-        }
-
-        StringBuilder result = new StringBuilder(input.length());
-        int lastIndex = 0;
-
-        Matcher matcher = HTML_TAG_PATTERN.matcher(input);
-        while (matcher.find()) {
-            String tagName = matcher.group(1).toLowerCase();
-            String tagContent = matcher.group(0);
-
-            result.append(input, lastIndex, matcher.start());
-
-            if (ALLOWED_TAGS.contains(tagName)) {
-                String cleanedTag = cleanAttributes(tagContent);
-                result.append(cleanedTag);
-            } else {
-                LOG.debug("Remove tag not in whitelist: tagName={}", tagName);
-                String endTag = "</" + tagName + ">";
-                int endTagIndex = input.indexOf(endTag, matcher.end());
-                if (endTagIndex != -1) {
-                    String innerContent = input.substring(matcher.end(), endTagIndex);
-                    result.append(innerContent);
-                    lastIndex = endTagIndex + endTag.length();
-                } else {
-                    lastIndex = matcher.end();
-                }
-                continue;
-            }
-
-            lastIndex = matcher.end();
-        }
-
-        result.append(input.substring(lastIndex));
-        return result.toString();
-    }
-
-    private static String cleanAttributes(String tag) {
-        String tagName = tag.substring(1, tag.indexOf(' ') > 0 ? tag.indexOf(' ') : tag.length() - 1).toLowerCase();
-        StringBuilder cleanedTag = new StringBuilder("<" + tagName);
-
-        Matcher matcher = HTML_ATTRIBUTE_PATTERN.matcher(tag);
-        while (matcher.find()) {
-            String attrName = matcher.group(1).toLowerCase();
-            String attrValue = matcher.group(0);
-
-            if (ALLOWED_ATTRIBUTES.contains(attrName)) {
-                cleanedTag.append(" ").append(attrValue);
-            } else {
-                LOG.debug("Remove attribute not in whitelist: attrName={}, tagName={}", attrName, tagName);
-            }
-        }
-
-        cleanedTag.append(">");
-        return cleanedTag.toString();
+        return encodeHtmlEntities(input);
     }
 
     public static String encodeHtmlEntities(String input) {
@@ -602,7 +518,7 @@ public class GXCurrentRequestContextUtils {
             return input;
         }
 
-        LOG.debug("Start HTML entity encoding: input={}", input);
+        LOG.debug("Start HTML entity encoding: inputLength={}", input.length());
 
         StringBuilder encoded = new StringBuilder(input.length() * 2);
         for (int i = 0; i < input.length(); i++) {
@@ -630,7 +546,7 @@ public class GXCurrentRequestContextUtils {
         }
 
         String result = encoded.toString();
-        LOG.debug("HTML entity encoding completed: result={}", result);
+        LOG.debug("HTML entity encoding completed: resultLength={}", result.length());
         return result;
     }
 
@@ -642,13 +558,15 @@ public class GXCurrentRequestContextUtils {
         long currentTime = System.currentTimeMillis();
 
         ConcurrentLinkedDeque<Long> timestamps = REQUEST_TIMESTAMPS.get(clientId, key -> new ConcurrentLinkedDeque<>());
-
         long oneMinuteAgo = currentTime - RATE_LIMIT_WINDOW_MILLIS;
-        timestamps.removeIf(timestamp -> timestamp < oneMinuteAgo);
-
-        timestamps.add(currentTime);
-
-        return timestamps.size() > MAX_REQUESTS_PER_MINUTE;
+        synchronized (timestamps) {
+            timestamps.removeIf(timestamp -> timestamp < oneMinuteAgo);
+            if (timestamps.size() >= MAX_REQUESTS_PER_MINUTE) {
+                return true;
+            }
+            timestamps.add(currentTime);
+            return false;
+        }
     }
 
     public static boolean isValidParameter(String param) {
@@ -661,26 +579,27 @@ public class GXCurrentRequestContextUtils {
             return false;
         }
 
-        String[] sqlInjectionPatterns = {
-                "(?i)select\\s+.*\\s+from",
-                "(?i)insert\\s+into",
-                "(?i)update\\s+.*\\s+set",
-                "(?i)delete\\s+from",
-                "(?i)drop\\s+table",
-                "(?i)truncate\\s+table",
-                "(?i)union\\s+select",
-                "(?i)exec\\s*\\(.*\\)",
-                "(?i)execute\\s*\\(.*\\)"
-        };
-
-        for (String pattern : sqlInjectionPatterns) {
-            if (Pattern.compile(pattern).matcher(param).find()) {
-                LOG.warn("SQL injection pattern detected: param={}", param);
+        if (containsOrderedKeywords(param, SQL_SELECT_PATTERN, SQL_FROM_PATTERN)
+                || containsOrderedKeywords(param, SQL_UPDATE_PATTERN, SQL_SET_PATTERN)) {
+            LOG.warn("SQL injection pattern detected: paramLength={}", param.length());
+            return false;
+        }
+        for (Pattern pattern : SQL_INJECTION_PATTERNS) {
+            if (pattern.matcher(param).find()) {
+                LOG.warn("SQL injection pattern detected: paramLength={}", param.length());
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static boolean containsOrderedKeywords(String param, Pattern first, Pattern second) {
+        final Matcher firstMatcher = first.matcher(param);
+        if (!firstMatcher.find()) {
+            return false;
+        }
+        return second.matcher(param).find(firstMatcher.end());
     }
 
     public static <T> T getSafeHttpParam(String paramName, Class<T> clazz) {

@@ -9,9 +9,10 @@ import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.ApplicationContext;
-import org.springframework.context.support.AbstractApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -38,6 +39,8 @@ public class GXSpringContextUtils {
             LOG.error("Failed to create bean: name={}, error={}", name, e.getMessage(), e);
         } catch (BeansException e) {
             LOG.warn("Failed to get bean: name={}, error={}", name, e.getMessage());
+        } catch (Exception e) {
+            LOG.debug("Failed to get bean: name={}, type={}, error={}", name, e.getClass().getName(), e.getMessage());
         }
         return null;
     }
@@ -57,6 +60,8 @@ public class GXSpringContextUtils {
             LOG.error("Failed to create bean: type={}, error={}", clazz.getName(), e.getMessage(), e);
         } catch (BeansException e) {
             LOG.debug("Failed to get bean: type={}, error={}", clazz.getSimpleName(), e.getMessage());
+        } catch (Exception e) {
+            LOG.debug("Failed to get bean: type={}, errorType={}, error={}", clazz.getSimpleName(), e.getClass().getName(), e.getMessage());
         }
         return null;
     }
@@ -74,6 +79,9 @@ public class GXSpringContextUtils {
             LOG.error("Failed to create bean: name={}, type={}, error={}", name, requiredType.getName(), e.getMessage(), e);
         } catch (BeansException e) {
             LOG.debug("Failed to get bean: name={}, type={}, error={}", name, requiredType.getSimpleName(), e.getMessage());
+        } catch (Exception e) {
+            LOG.debug("Failed to get bean: name={}, type={}, errorType={}, error={}",
+                    name, requiredType.getSimpleName(), e.getClass().getName(), e.getMessage());
         }
         return null;
     }
@@ -120,13 +128,13 @@ public class GXSpringContextUtils {
     public static <T> Map<String, T> getBeans(Class<T> clazz) {
         ApplicationContext applicationContext = getApplicationContext();
         if (Objects.isNull(clazz) || Objects.isNull(applicationContext)) {
-            return Map.of();
+            return new LinkedHashMap<>();
         }
         try {
             return applicationContext.getBeansOfType(clazz);
         } catch (Exception e) {
             LOG.debug("Failed to get beans: type={}, error={}", clazz.getSimpleName(), e.getMessage());
-            return Map.of();
+            return new LinkedHashMap<>();
         }
     }
 
@@ -143,6 +151,12 @@ public class GXSpringContextUtils {
         }
     }
 
+    /**
+     * 注册单例 Bean。
+     *
+     * <p>仅在当前 ApplicationContext 实现 {@link ConfigurableApplicationContext} 时生效；上下文缺失、
+     * 类型不支持或注册失败时仅记录日志，不抛异常。</p>
+     */
     public static void registerSingleton(String beanName, Object singletonObject) {
         ApplicationContext applicationContext = getApplicationContext();
         if (Objects.isNull(beanName) || beanName.trim().isEmpty()) {
@@ -157,8 +171,8 @@ public class GXSpringContextUtils {
         }
 
         try {
-            if (applicationContext instanceof AbstractApplicationContext abstractApplicationContext) {
-                ConfigurableListableBeanFactory beanFactory = abstractApplicationContext.getBeanFactory();
+            if (applicationContext instanceof ConfigurableApplicationContext configurableApplicationContext) {
+                ConfigurableListableBeanFactory beanFactory = configurableApplicationContext.getBeanFactory();
                 synchronized (beanFactory) {
                     if (beanFactory.containsBean(beanName)) {
                         LOG.debug("Bean name already exists, skip register: name={}", beanName);
@@ -168,7 +182,7 @@ public class GXSpringContextUtils {
                     LOG.debug("Registered singleton bean: name={}, type={}", beanName, singletonObject.getClass().getName());
                 }
             } else {
-                LOG.debug("Cannot register bean: ApplicationContext is not AbstractApplicationContext");
+                LOG.debug("Cannot register bean: ApplicationContext is not ConfigurableApplicationContext");
             }
         } catch (Exception e) {
             LOG.error("Failed to register singleton bean: name={}, type={}, error={}", beanName, singletonObject.getClass().getName(), e.getMessage(), e);

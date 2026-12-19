@@ -8,6 +8,16 @@ import lombok.Data;
 import java.io.Serial;
 import java.io.Serializable;
 
+/**
+ * 统一响应包装（{@code code}/{@code msg}/{@code data}）。
+ *
+ * <p>重载选择提示：{@code ok(String)} / {@code error(String)} 接收的是 {@code msg}，
+ * 需要返回字符串类型的 {@code data} 时应使用三参数工厂（如 {@code ok(200, "success", data)}）。
+ * 泛型 {@code data} 重载与 {@code String} 重载同时存在，传入 {@code null} 字面量时需要显式强转。</p>
+ *
+ * <p>错误响应安全约束：{@link #error(int, Throwable)} 仅透传 {@link GXBusinessException} 的业务消息与 data，
+ * 其他异常不再回显 {@code getMessage()}，避免内部异常细节进入响应。</p>
+ */
 @Data
 public class GXResultUtils<T> implements Serializable {
     @Serial
@@ -81,18 +91,23 @@ public class GXResultUtils<T> implements Serializable {
         return error(FAIL_CODE, FAIL_MSG, data);
     }
 
+    @SuppressWarnings("unchecked")
     public static <T> GXResultUtils<T> error(int code, Throwable throwable) {
         if (throwable == null) {
             return error(code);
         }
-        return error(code, throwable.getMessage(), null);
+        if (throwable instanceof GXBusinessException businessException) {
+            return (GXResultUtils<T>) error(code, businessException.getMsg(), businessException.getData());
+        }
+        return error(code);
     }
 
+    @SuppressWarnings("unchecked")
     public static <T> GXResultUtils<T> error(GXBusinessException e) {
         if (e == null) {
             return error();
         }
-        return error(e.getCode(), e.getMessage(), null);
+        return (GXResultUtils<T>) error(e.getCode(), e.getMsg(), e.getData());
     }
 
     public static <T> GXResultUtils<T> error(String msg) {

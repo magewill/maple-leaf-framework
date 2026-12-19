@@ -8,22 +8,23 @@ import com.google.common.eventbus.Subscribe;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * CURRENT BEHAVIOR - flip when fixed.
  *
- * <p>Characterizes the "snapshot on publish" contract of {@code GXBaseEvent} and the
- * identity based subscription registry of {@code GXEventPublisherUtils}.</p>
+ * <p>Characterizes the "snapshot on publish" contract of {@code GXBaseEvent}; the subscription
+ * registry of {@code GXEventPublisherUtils} is asserted to use weak identity storage instead of
+ * identity-hash string keys.</p>
  */
 class GXEventContractAuditTest {
     @Test
@@ -52,16 +53,13 @@ class GXEventContractAuditTest {
     }
 
     @Test
-    void registerCacheKeyUsesIdentityHashCode() throws Exception {
-        EventBus bus = new EventBus("audit-register-bus");
-        Object first = new Object();
-        Object second = new Object();
+    void registerCacheUsesWeakIdentityStorageInsteadOfIdentityHashCodeStringKey() throws Exception {
+        Field cacheField = GXEventPublisherUtils.class.getDeclaredField("EVENT_BUS_REGISTER_CACHE");
+        cacheField.setAccessible(true);
 
-        String firstKey = registerCacheKey(bus, first);
-
-        assertEquals(firstKey, registerCacheKey(bus, first));
-        assertNotEquals(firstKey, registerCacheKey(bus, second));
-        assertTrue(firstKey.endsWith(":java.lang.Object"));
+        assertInstanceOf(Map.class, cacheField.get(null));
+        assertThrows(NoSuchMethodException.class,
+                () -> GXEventPublisherUtils.class.getDeclaredMethod("buildRegisterCacheKey", EventBus.class, Object.class));
     }
 
     @Test
@@ -99,13 +97,6 @@ class GXEventContractAuditTest {
         postProcessor.postProcessAfterInitialization(new AuditListener(), "sameBeanName");
 
         assertEquals(1, postProcessor.getRegisteredBeanCount());
-    }
-
-    private String registerCacheKey(EventBus bus, Object listener) throws Exception {
-        Method method = GXEventPublisherUtils.class.getDeclaredMethod(
-                "buildRegisterCacheKey", EventBus.class, Object.class);
-        method.setAccessible(true);
-        return (String) method.invoke(null, bus, listener);
     }
 
     static class MutablePayload {

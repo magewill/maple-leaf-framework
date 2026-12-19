@@ -5,6 +5,9 @@ import cn.maple.core.framework.constant.GXTokenConstant;
 import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.core.framework.exception.GXTokenInvalidException;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
+import org.springframework.util.ClassUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -103,10 +106,58 @@ class GXTokenManagerUtilsTest {
         assertThrows(GXTokenInvalidException.class, () -> GXTokenManagerUtils.decodeUserToken("not-a-token", SECRET));
         assertThrows(GXTokenInvalidException.class, () -> GXTokenManagerUtils.decodeUserToken(
                 GXAuthCodeUtils.authCodeEncode("[]", SECRET, 60), SECRET));
+        assertThrows(GXTokenInvalidException.class, () -> GXTokenManagerUtils.decodeUserToken(
+                GXAuthCodeUtils.authCodeEncode("{ }", SECRET, 60), SECRET));
     }
 
     @Test
     void verifyTokenEffectivenessReturnsTrueWhenSsoModuleUnavailable() {
         assertTrue(GXTokenManagerUtils.verifyTokenEffectiveness());
+    }
+
+    @Test
+    void verifyTokenEffectivenessFailsClosedWhenServiceUnavailableOrThrows() {
+        try (MockedStatic<ClassUtils> classUtils = Mockito.mockStatic(ClassUtils.class);
+             MockedStatic<GXSpringContextUtils> context = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            classUtils.when(() -> ClassUtils.forName("cn.maple.sso.service.GXTokenConfigService",
+                    GXTokenManagerUtils.class.getClassLoader())).thenReturn(FakeTokenConfigService.class);
+
+            context.when(() -> GXSpringContextUtils.getBean(FakeTokenConfigService.class)).thenReturn(null);
+            assertFalse(GXTokenManagerUtils.verifyTokenEffectiveness());
+
+            context.when(() -> GXSpringContextUtils.getBean(FakeTokenConfigService.class))
+                    .thenReturn(new FakeTokenConfigService(true));
+            assertTrue(GXTokenManagerUtils.verifyTokenEffectiveness());
+
+            context.when(() -> GXSpringContextUtils.getBean(FakeTokenConfigService.class))
+                    .thenReturn(new FakeTokenConfigService(false));
+            assertFalse(GXTokenManagerUtils.verifyTokenEffectiveness());
+
+            context.when(() -> GXSpringContextUtils.getBean(FakeTokenConfigService.class))
+                    .thenReturn(new FakeTokenConfigService(new IllegalStateException("verify failed")));
+            assertFalse(GXTokenManagerUtils.verifyTokenEffectiveness());
+        }
+    }
+
+    static class FakeTokenConfigService {
+        private final Boolean result;
+        private final RuntimeException failure;
+
+        FakeTokenConfigService(boolean result) {
+            this.result = result;
+            this.failure = null;
+        }
+
+        FakeTokenConfigService(RuntimeException failure) {
+            this.result = null;
+            this.failure = failure;
+        }
+
+        public boolean verifyTokenEffectiveness() {
+            if (failure != null) {
+                throw failure;
+            }
+            return Boolean.TRUE.equals(result);
+        }
     }
 }

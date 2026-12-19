@@ -8,6 +8,7 @@ import org.slf4j.MDC;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -54,6 +55,27 @@ class GXMdcWrapperThreadPoolTaskExecutorTest {
     }
 
     @Test
+    void shouldPropagateMdcForExecuteWithStartTimeout() throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        executor.execute(() -> {
+            assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+            latch.countDown();
+        }, 0L);
+
+        assertTrue(latch.await(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldPropagateMdcForSubmitCompletableAndDependentCallback() throws Exception {
+        assertEquals(TRACE_ID_VALUE, executor.submitCompletable(() -> MDC.get(TRACE_ID_KEY)).get());
+        assertEquals(TRACE_ID_VALUE,
+                executor.submitCompletable(() -> "value").thenApply(value -> MDC.get(TRACE_ID_KEY)).get());
+        AtomicBoolean runnableExecuted = new AtomicBoolean(false);
+        executor.submitCompletable(() -> runnableExecuted.set(TRACE_ID_VALUE.equals(MDC.get(TRACE_ID_KEY)))).get();
+        assertTrue(runnableExecuted.get());
+    }
+
+    @Test
     void testMdcContextCleanup() throws Exception {
         Future<?> future = executor.submit(() -> {
         });
@@ -63,18 +85,16 @@ class GXMdcWrapperThreadPoolTaskExecutorTest {
     }
 
     @Test
-    void testPerformance() throws Exception {
+    void shouldPropagateMdcForBulkExecute() throws Exception {
         int taskCount = 1000;
-        long start = System.nanoTime();
+        CountDownLatch latch = new CountDownLatch(taskCount);
         for (int i = 0; i < taskCount; i++) {
             executor.execute(() -> {
-                // 性能测试不输出日志，避免IO影响
+                assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+                latch.countDown();
             });
         }
-        executor.shutdown();
-        executor.getThreadPoolExecutor().awaitTermination(10, TimeUnit.SECONDS);
-        long durationMs = (System.nanoTime() - start) / 1_000_000;
-        System.out.println("Spring线程池MDC传递性能测试: " + taskCount + "次任务耗时 " + durationMs + " ms");
-        assertTrue(durationMs < 2000, "性能测试未通过");
+
+        assertTrue(latch.await(10, TimeUnit.SECONDS));
     }
 }

@@ -18,3 +18,15 @@
 | CR-20261214-070 | task | applied | `spec.md#F-04/F-21`；配置元数据；`docs/leaf-base-framework开发手册.md`；`AGENTS.md` | 配置元数据补登记与模块手册纠偏 | 2026-12-14 |
 | CR-20261214-071 | bugfix | applied | `spec.md#F-05`（关联）；`filter/GXXssHttpServletRequestWrapper.java` | 修复 XSS 包装器的非法 JSON 回退与请求头过度转义 | 2026-12-14 |
 | CR-20261214-072 | bugfix | applied | `spec.md#F-05`（关联）；`filter/GXXssHttpServletRequestWrapper.java`；`filter/GXXssFilter.java` | XSS 包装器的长度一致性、大报文内存边界与 ThreadLocal 生命周期 | 2026-12-14 |
+| CR-20261219-075 | bugfix | applied | 无 spec 变更；`util/cglib/GXCglibUtils.java`；`converter/GXCGLibDataConvertTest.java` | 修复 fillBean 以属性名作为 Converter context 导致 set 前缀属性泛型转换失效，补充 API 边界 Javadoc | 2026-12-19 |
+| CR-20261219-076 | bugfix | applied | 无 spec 变更；`util/GXCommonUtils.java`；`util/GXEventPublisherUtils.java`；`audit/GXEventContractAuditTest.java`；对应单测 | 修复 convertStrToTarget ReDoS、日志敏感值泄露、配置/转换边界一致性与事件注册弱身份缓存 | 2026-12-19 |
+| CR-20261219-077 | bugfix | applied | 无 spec 变更；`util/GXSpELToolUtils.java`；`util/GXMdcThreadUtils.java`；对应单测 | 修复 SpEL 方法调用重载误分派/非法表达式异常/日志泄露/缓存键身份问题，加固 MDC 上下文快照与包装器一致性 | 2026-12-19 |
+| CR-20261219-078 | bugfix | applied | 无 spec 变更；`util/GXSpringContextUtils.java`；`util/GXCurrentRequestContextUtils.java`；对应单测 | 修复关闭上下文异常语义与 getBeans 可变性，重写 filterXSS/isValidParameter 为线性实现、限流队列有界化、IP 校验去 DNS 与日志脱敏 | 2026-12-19 |
+| CR-20261219-079 | bugfix | applied | 无 spec 变更；`wrapper/mdc/*`；对应单测；`leaf-base-framework/AGENTS.md` 边界第 3 条 | 补齐 ForkJoinPool invokeAny/构造器、消除 ThreadPoolExecutor 双重包装、移除冗余覆写与告警抑制并完善包装器测试 | 2026-12-19 |
+| CR-20261219-080 | bugfix | applied | 无 spec 变更；`util/GXResultUtils.java`；`util/GXTokenManagerUtils.java`；`util/GXTraceIdContextUtils.java`；对应单测 | 修复错误响应透传异常消息与丢失业务 data、Token 校验 fail-open 与空载荷/日志问题、TraceId 控制字符校验与文档 | 2026-12-19 |
+| CR-20261219-081 | bugfix | applied | 无 spec 变更；`wrapper/mdc/GXMdcWrapperForkJoinPool.java` | 修复 JDK 25 API 下 invokeAll(Collection) 受检异常导致的编译失败，补记 MDC 包装器代码删除清单 | 2026-12-19 |
+| CR-20261219-082 | bugfix | applied | 无 spec 变更；`util/GXValidatorUtils.java`；`util/GXValidatorUtilsTest.java` | 校验错误消息移除敏感原值、修正 `{fieldName}` 与属性占位符插值、同字段多约束聚合、null groups 兼容与类级 key 统一 | 2026-12-19 |
+| CR-20261219-083 | task | applied | 无 spec 变更；`leaf-base-framework/AGENTS.md` | 模块 AGENTS.md 边界章节收敛为「已知边界与取舍」，删除与手册/Javadoc 重复条目并修复重复编号 | 2026-12-19 |
+| CR-20261219-084 | bugfix | applied | 无 spec 变更；`util/GXAuthCodeUtils.java`；`util/GXAuthCodeUtilsTest.java`；`leaf-base-framework/AGENTS.md` | 修复默认 locale 下无过期令牌失效与空参数返回不对称，加固签名比较与令牌字符集校验，补齐 Javadoc 并登记格式层安全边界 | 2026-12-19 |
+| CR-20261219-085 | bugfix | applied | 无 spec 变更；`util/GXAuthCodeUtils.java` | 移除 GXAuthCodeUtils 的 SLF4J 静态日志依赖，修复独立运行类初始化失败 | 2026-12-19 |
+| CR-20261219-086 | bugfix | applied | 无 spec 变更；`leaf-base-framework/pom.xml`；`leaf-base-datasource/pom.xml`；`leaf-base-rabbitmq/pom.xml`；`leaf-base-webclient/pom.xml`；`leaf-base-eureka-server/pom.xml` | 修复下游依赖树泄漏 spring-boot-starter-logging 导致的 logback/log4j-to-slf4j 日志桥接冲突 | 2026-12-19 |

@@ -30,7 +30,7 @@ public class GXCglibUtils {
      * 创建目标类型实例并拷贝属性。
      *
      * @param source      源对象，不可为 null
-     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @return 新的目标实例，不会为 null
      */
     public static <T> T copy(final Object source, final Class<T> targetClass) {
@@ -43,7 +43,7 @@ public class GXCglibUtils {
      * 创建目标类型实例并按指定转换器拷贝属性。
      *
      * @param source      源对象，不可为 null
-     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @param converter   字段转换器，可为 null
      * @return 新的目标实例，不会为 null
      */
@@ -130,7 +130,7 @@ public class GXCglibUtils {
      * 批量拷贝到指定目标类型。
      *
      * @param source      源集合，不可为 null
-     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @return 可变 {@link ArrayList}；源集合为空时返回空的可变列表
      */
     public static <S, T> List<T> copyList(final Collection<S> source, final Class<T> targetClass) {
@@ -141,7 +141,7 @@ public class GXCglibUtils {
      * 批量拷贝到指定目标类型，并按指定转换器处理字段。
      *
      * @param source      源集合，不可为 null
-     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @param converter   字段转换器，可为 null
      * @return 可变 {@link ArrayList}；源集合为空时返回空的可变列表
      */
@@ -153,7 +153,7 @@ public class GXCglibUtils {
      * 批量拷贝到指定目标类型，并按指定转换器处理字段，每个元素拷贝完成后回调。
      *
      * @param source      源集合，不可为 null
-     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param targetClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @param converter   字段转换器，可为 null
      * @param callback    每个成功拷贝的元素回调一次（{@code null} 源元素不触发），可为 null
      * @return 可变 {@link ArrayList}；源集合为空时返回空的可变列表
@@ -218,7 +218,8 @@ public class GXCglibUtils {
      * 把 Bean 转为 {@link BeanMap}。
      *
      * <p><b>注意</b>：返回的是与 {@code bean} 双向绑定的实时视图（修改 map 会写回 bean），且 {@link BeanMap} 非线程安全。
-     * 需要快照请使用 {@code new HashMap<>(GXCglibUtils.toMap(bean))}。</p>
+     * 需要快照请使用 {@code new HashMap<>(GXCglibUtils.toMap(bean))}。
+     * 键集合是 getter 与 setter 属性的并集，因此只有 setter 的只写属性会出现在 keySet 中但读取值为 {@code null}。</p>
      *
      * @param bean 目标 bean，不可为 null
      * @return 与 bean 绑定的 {@link BeanMap}，不会为 null
@@ -231,8 +232,9 @@ public class GXCglibUtils {
     /**
      * 用 Map 中的值填充已存在的 bean。
      *
-     * <p>仅处理 Map 中存在的键：键统一转为属性名字符串（支持非 String 键），bean 上不存在的属性忽略；
-     * 值按 {@link GXCGLibDataConvert} 的规则转换到属性类型；只有 getter 没有 setter 的只读属性会被跳过而不是抛异常。</p>
+     * <p>仅处理 Map 中存在的键：{@code null} 键忽略，键统一转为属性名字符串（支持非 String 键），bean 上不存在的属性忽略；
+     * 值按 {@link GXCGLibDataConvert} 的规则转换到属性类型；只有 getter 没有 setter 的只读属性会被跳过而不是抛异常。
+     * 引用类型属性转换失败时写入 {@code null}，基本类型属性转换失败（结果为 {@code null}）时跳过并保留原值。</p>
      *
      * @param map  Map 数据源，不可为 null
      * @param bean 目标 bean，不可为 null
@@ -253,7 +255,7 @@ public class GXCglibUtils {
                 continue;
             }
             final Class<?> propertyType = beanMap.getPropertyType(propertyName);
-            final Object convertedValue = converter.convert(entry.getValue(), propertyType, propertyName);
+            final Object convertedValue = converter.convert(entry.getValue(), propertyType, toSetterContext(propertyName));
             if (convertedValue == null && propertyType.isPrimitive()) {
                 continue;
             }
@@ -268,13 +270,24 @@ public class GXCglibUtils {
      * 把 Map 转换为指定类型的 bean。
      *
      * @param map       Map 数据源，不可为 null
-     * @param beanClass 目标类型，必须可实例化（非接口、非抽象类），不可为 null
+     * @param beanClass 目标类型，必须可实例化（非接口、非抽象类，且具备可访问的无参构造器），不可为 null
      * @return 填充后的新 bean 实例，不会为 null
      */
     public static <T> T toBean(final Map<?, ?> map, final Class<T> beanClass) {
         Assert.notNull(map, "Map must not be null");
         Assert.notNull(beanClass, "Bean class must not be null");
         return fillBean(map, newInstance(beanClass));
+    }
+
+    /**
+     * 把属性名包装成 {@link Converter} 约定的 setter 方法名形式。
+     *
+     * <p>{@link BeanCopier} 传给转换器的上下文是 setter 方法名，{@link GXCGLibDataConvert} 据此反推属性名；
+     * 直接传属性名时，以 {@code set} 开头的属性（如 {@code settings}、{@code setFlag}）会被误当作 setter 名截掉前缀。
+     * 前置 {@code set} 后反推结果即为原属性名。</p>
+     */
+    private static String toSetterContext(final String propertyName) {
+        return "set" + propertyName;
     }
 
     /**

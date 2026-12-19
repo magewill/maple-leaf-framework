@@ -318,6 +318,21 @@ class GXCGLibDataConvertTest {
     }
 
     @Test
+    void fillBeanConvertsGenericPropertiesWhoseNamesStartWithSet() {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("settings", List.of(Map.of("code", "A", "qty", "1")));
+        source.put("setFlags", Map.of("enabled", "1"));
+        source.put("setA", "42");
+
+        SetPrefixedBean bean = GXCglibUtils.toBean(source, SetPrefixedBean.class);
+
+        assertEquals(TargetItem.class, bean.getSettings().get(0).getClass());
+        assertEquals(1, bean.getSettings().get(0).getQty());
+        assertEquals(1, bean.getSetFlags().get("enabled"));
+        assertEquals(Optional.of(42), bean.getSetA());
+    }
+
+    @Test
     void fillBeanConvertsConcurrentMapValuesAndSkipsNullEntries() {
         Map<String, Object> scores = new LinkedHashMap<>();
         scores.put("math", "98");
@@ -585,6 +600,13 @@ class GXCGLibDataConvertTest {
     @Data
     static class TargetConcurrentMapBean {
         private ConcurrentHashMap<String, Integer> scores;
+    }
+
+    @Data
+    static class SetPrefixedBean {
+        private List<TargetItem> settings;
+        private Map<String, Integer> setFlags;
+        private Optional<Integer> setA;
     }
 
     @Data

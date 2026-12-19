@@ -75,4 +75,18 @@ class GXTraceIdContextUtilsTest {
             assertNotEquals(first, second);
         }
     }
+
+    @Test
+    void shouldIgnoreTraceIdContainingControlCharacters() {
+        GXTraceIdContextUtils.putTraceId("first");
+        GXTraceIdContextUtils.putTraceId("bad\nvalue");
+        assertNull(GXTraceIdContextUtils.getNullableTraceId());
+
+        GXTraceIdContextUtils.putTraceId("good");
+        GXTraceIdContextUtils.restoreTraceId("bad\r\nvalue");
+        assertNull(GXTraceIdContextUtils.getNullableTraceId());
+
+        GXTraceIdContextUtils.setTraceId("bad\nvalue");
+        assertEquals("", GXTraceIdContextUtils.getTraceId());
+    }
 }

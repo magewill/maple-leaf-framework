@@ -5,15 +5,18 @@ import cn.hutool.http.HttpStatus;
 import cn.maple.core.framework.constant.GXCommonConstant;
 import cn.maple.core.framework.constant.GXTokenConstant;
 import cn.maple.core.framework.exception.GXBusinessException;
+import com.github.benmanes.caffeine.cache.Cache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -180,6 +183,61 @@ class GXCurrentRequestContextUtilsTest {
     void filterXssKeepsDateSeparatorsAndEscapesMarkupCharacters() {
         assertEquals("2026/12/14", GXCurrentRequestContextUtils.filterXSS("2026/12/14"));
         assertEquals("a&amp;b&lt;c", GXCurrentRequestContextUtils.filterXSS("a&b<c"));
+        assertEquals("&lt;p&gt;x&lt;/p&gt;", GXCurrentRequestContextUtils.filterXSS("<p>x</p>"));
+        assertEquals("&lt;script&gt;alert(1)&lt;/script&gt;",
+                GXCurrentRequestContextUtils.filterXSS("<script>alert(1)</script>"));
+    }
+
+    @Test
+    void filterXssUsesLinearEscapingForRepetitivePayload() {
+        String payload = "<script".repeat(10000);
+
+        long start = System.nanoTime();
+        String result = GXCurrentRequestContextUtils.filterXSS(payload);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertEquals("&lt;script".repeat(10000), result);
+        assertTrue(elapsedMs < 500, "filterXSS should run in linear time, elapsedMs=" + elapsedMs);
+    }
+
+    @Test
+    void isValidParameterHandlesRepetitiveInputInLinearTime() {
+        String payload = "select ".repeat(10000);
+
+        long start = System.nanoTime();
+        boolean valid = GXCurrentRequestContextUtils.isValidParameter(payload);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertTrue(valid);
+        assertTrue(elapsedMs < 500, "isValidParameter should run in linear time, elapsedMs=" + elapsedMs);
+        assertFalse(GXCurrentRequestContextUtils.isValidParameter("select * from users"));
+        assertFalse(GXCurrentRequestContextUtils.isValidParameter("update users set name='x'"));
+        assertTrue(GXCurrentRequestContextUtils.isValidParameter("hello world"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void rateLimiterKeepsTimestampQueueBounded() throws Exception {
+        String clientId = "bounded-rate-limit-client";
+        for (int i = 0; i < 1500; i++) {
+            GXCurrentRequestContextUtils.isRateLimited(clientId);
+        }
+
+        Field field = GXCurrentRequestContextUtils.class.getDeclaredField("REQUEST_TIMESTAMPS");
+        field.setAccessible(true);
+        Cache<String, ConcurrentLinkedDeque<Long>> cache = (Cache<String, ConcurrentLinkedDeque<Long>>) field.get(null);
+        ConcurrentLinkedDeque<Long> timestamps = cache.getIfPresent(clientId);
+
+        assertTrue(timestamps != null && timestamps.size() <= 1000,
+                "Timestamp queue must stay bounded, was " + (timestamps == null ? "null" : timestamps.size()));
+        assertTrue(GXCurrentRequestContextUtils.isRateLimited(clientId));
+    }
+
+    @Test
+    void isInternalIpRejectsHostnameWithoutDnsLookup() {
+        assertTrue(GXCurrentRequestContextUtils.isInternalIP("127.0.0.1"));
+        assertFalse(GXCurrentRequestContextUtils.isInternalIP("8.8.8.8"));
+        assertThrows(GXBusinessException.class, () -> GXCurrentRequestContextUtils.isInternalIP("localhost"));
     }
 
     @Test

@@ -20,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -687,6 +688,84 @@ class GXCommonUtilsTest {
         assertTrue(loadAverage >= -1.0D && loadAverage <= 1.0D);
     }
 
+    @Test
+    void shouldRejectEmptyCollectionConversionWhenTargetClassIsNull() {
+        assertThrows(IllegalArgumentException.class,
+                () -> GXCommonUtils.convertSourceListToTargetList(List.of(), null));
+    }
+
+    @Test
+    void shouldRejectCollectionTargetInConvertSourceToTarget() {
+        GXConvertException exception = assertThrows(GXConvertException.class,
+                () -> GXCommonUtils.convertSourceToTarget(List.of("alpha"), List.class, null, null));
+
+        assertTrue(exception.getMessage().contains("convertSourceListToTargetList"));
+    }
+
+    @Test
+    void shouldReportCleanMessageWhenTargetCannotBeInstantiated() {
+        GXConvertException exception = assertThrows(GXConvertException.class,
+                () -> GXCommonUtils.convertSourceToTarget("alpha", Optional.class, null, null));
+
+        assertEquals("Cannot create target type instance: java.util.Optional", exception.getMessage());
+    }
+
+    @Test
+    void shouldTreatEmptySimplePropertyValueAsConversionFailure() {
+        Environment environment = mock(Environment.class);
+        when(environment.getProperty("demo.empty", Integer.class)).thenReturn(null);
+        when(environment.getProperty("demo.empty", String.class)).thenReturn("");
+
+        try (MockedStatic<GXSpringContextUtils> springContextUtils = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContextUtils.when(GXSpringContextUtils::getEnvironment).thenReturn(environment);
+
+            assertThrows(GXConvertException.class, () -> GXCommonUtils.getEnvironmentValue("demo.empty", Integer.class));
+            assertEquals(-1, GXCommonUtils.getEnvironmentValue("demo.empty", Integer.class, -1));
+        }
+    }
+
+    @Test
+    void shouldNotExposeRawPropertyValueInConversionFailure() {
+        Environment environment = mock(Environment.class);
+        when(environment.getProperty("demo.secret", Integer.class))
+                .thenThrow(new IllegalArgumentException("Failed to convert for value [super-secret-token]"));
+        when(environment.getProperty("demo.secret", String.class)).thenReturn("super-secret-token");
+
+        try (MockedStatic<GXSpringContextUtils> springContextUtils = Mockito.mockStatic(GXSpringContextUtils.class)) {
+            springContextUtils.when(GXSpringContextUtils::getEnvironment).thenReturn(environment);
+
+            GXConvertException exception = assertThrows(GXConvertException.class,
+                    () -> GXCommonUtils.getEnvironmentValue("demo.secret", Integer.class));
+
+            assertFalse(exception.getMessage().contains("super-secret-token"));
+            assertNotNull(exception.getCause());
+            assertFalse(String.valueOf(exception.getCause().getMessage()).contains("super-secret-token"));
+            assertTrue(exception.getCause().getStackTrace().length > 0);
+        }
+    }
+
+    @Test
+    void shouldRejectMalformedMapStyleStringInLinearTime() {
+        String malformed = "{" + "a=1, ".repeat(180) + "a=1";
+
+        assertTimeoutPreemptively(Duration.ofSeconds(1),
+                () -> assertNull(GXCommonUtils.convertStrToTarget(malformed, Map.class)));
+    }
+
+    @Test
+    void shouldKeepMapStyleDetectionForCompactEntries() {
+        Map<?, ?> map = GXCommonUtils.convertStrToTarget("{a=1,b=2}", Map.class);
+
+        assertEquals("1", map.get("a"));
+        assertEquals("2", map.get("b"));
+    }
+
+    @Test
+    void shouldPreferFixedArityOverloadIndependentOfDeclarationOrder() {
+        assertEquals("fixed:null",
+                GXCommonUtils.reflectCallObjectMethod(new VarargsFirstOverloadTarget(), "accept", (Object) null));
+    }
+
     static class NonUpdateFieldTarget {
         static final AtomicBoolean INSTANTIATED = new AtomicBoolean(false);
 
@@ -830,6 +909,18 @@ class GXCommonUtilsTest {
         @SuppressWarnings("unused")
         public String join(String... values) {
             return "join:" + String.join("-", values);
+        }
+    }
+
+    static class VarargsFirstOverloadTarget {
+        @SuppressWarnings("unused")
+        public String accept(String... values) {
+            return "varargs:" + Arrays.toString(values);
+        }
+
+        @SuppressWarnings("unused")
+        public String accept(String value) {
+            return "fixed:" + value;
         }
     }
 

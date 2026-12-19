@@ -8,7 +8,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 
-@SuppressWarnings("all")
+/**
+ * 在提交入口为任务包装 MDC 上下文的 Spring {@link ThreadPoolTaskExecutor}。
+ */
 public class GXMdcWrapperThreadPoolTaskExecutor extends ThreadPoolTaskExecutor {
     @Override
     public void execute(Runnable task) {

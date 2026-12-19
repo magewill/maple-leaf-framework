@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -118,5 +119,75 @@ class GXAuthCodeUtilsTest {
         assertTrue(GXAuthCodeUtils.strIsNullOrEmpty(""));
         assertTrue(GXAuthCodeUtils.strIsNullOrEmpty("   "));
         assertFalse(GXAuthCodeUtils.strIsNullOrEmpty(" value "));
+    }
+
+    @Test
+    void authCodeEncodeReturnsEmptyJsonDirectlyForEmptySourceOrKey() {
+        assertEquals("{}", GXAuthCodeUtils.authCodeEncode("", KEY, 60));
+        assertEquals("{}", GXAuthCodeUtils.authCodeEncode("hello", "", 60));
+        assertEquals("{}", GXAuthCodeUtils.authCodeEncode(null, KEY, 60));
+        assertEquals("{}", GXAuthCodeUtils.authCodeEncode("hello", null, 60));
+    }
+
+    @Test
+    void authCodeDecodeRejectsTokenWithNonBase64Characters() {
+        String token = GXAuthCodeUtils.authCodeEncode("hello", KEY, 60);
+
+        assertEquals("hello", GXAuthCodeUtils.authCodeDecode(token, KEY));
+        assertEquals("{}", GXAuthCodeUtils.authCodeDecode(token + "!", KEY));
+        assertEquals("{}", GXAuthCodeUtils.authCodeDecode(" " + token + " ", KEY));
+        assertEquals("{}", GXAuthCodeUtils.authCodeDecode(token + "\n", KEY));
+    }
+
+    @Test
+    void authCodeDecodeReturnsEmptyJsonWhenCipherTextTampered() {
+        String token = GXAuthCodeUtils.authCodeEncode("hello", KEY, 60);
+        int index = token.length() / 2;
+        char replacement = token.charAt(index) == 'A' ? 'B' : 'A';
+        String tampered = token.substring(0, index) + replacement + token.substring(index + 1);
+
+        assertEquals("{}", GXAuthCodeUtils.authCodeDecode(tampered, KEY));
+    }
+
+    @Test
+    void authCodeEncodeAndDecodeAreIndependentOfDefaultLocale() {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"));
+            String neverExpireToken = GXAuthCodeUtils.authCodeEncode("hello", KEY, 0);
+            String expiringToken = GXAuthCodeUtils.authCodeEncode("hello", KEY, 3600);
+
+            assertEquals("hello", GXAuthCodeUtils.authCodeDecode(neverExpireToken, KEY));
+            assertEquals("hello", GXAuthCodeUtils.authCodeDecode(expiringToken, KEY));
+
+            Locale.setDefault(Locale.ROOT);
+            assertEquals("hello", GXAuthCodeUtils.authCodeDecode(neverExpireToken, KEY));
+            assertEquals("hello", GXAuthCodeUtils.authCodeDecode(expiringToken, KEY));
+        } finally {
+            Locale.setDefault(original);
+        }
+    }
+
+    @Test
+    void authCodeEncodeTreatsNegativeExpiryAsNeverExpiring() {
+        String token = GXAuthCodeUtils.authCodeEncode("hello", KEY, -5);
+
+        assertEquals("hello", GXAuthCodeUtils.authCodeDecode(token, KEY));
+    }
+
+    @Test
+    void authCodeDecodeCannotDistinguishEmptyJsonPayloadFromFailure() {
+        String token = GXAuthCodeUtils.authCodeEncode("{}", KEY, 60);
+
+        assertEquals("{}", GXAuthCodeUtils.authCodeDecode(token, KEY));
+    }
+
+    @Test
+    void authCodeDecodeRemainsCompatibleWithLegacyTokens() {
+        String legacyNoExpiry = "bnJwNS9RUFllRFo0QmxxZVVpbmZHOFFVVFdkN1dQem5SV05qTlhZcktkaHJxa2pSSFA5MTZBRT0";
+        String legacyExpiring = "YWcwMDJzZjFJZ005dTU1aThGdUxVY2J2VVJPQjlsMmVPRVMwTFh5WjRFb2dEV3ZlTXYycTJsND0";
+
+        assertEquals("legacy-token", GXAuthCodeUtils.authCodeDecode(legacyNoExpiry, KEY));
+        assertEquals("legacy-token", GXAuthCodeUtils.authCodeDecode(legacyExpiring, KEY));
     }
 }

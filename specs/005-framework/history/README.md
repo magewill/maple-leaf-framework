@@ -7,3 +7,4 @@
 | [tasks-2026-11-25.md](./tasks-2026-11-25.md) | 2026-11-25 | 已完成任务归档（69 条） |
 | [tasks-2026-12-10.md](./tasks-2026-12-10.md) | 2026-12-10 | CR-20261210-066 GXCondition 子类契约与值语义修复；含 clean 构建验证 |
 | [tasks-2026-12-14.md](./tasks-2026-12-14.md) | 2026-12-14 | CR-067~070 优先级修复批次（XSS、敏感数据/异常、上下文与资源、元数据与手册）；含反向验证记录 |
+| [tasks-2026-12-19.md](./tasks-2026-12-19.md) | 2026-12-19 | CR-20261219-075~086：GXCglibUtils、GXCommonUtils、GXEventPublisherUtils、GXSpELToolUtils、GXMdcThreadUtils、GXSpringContextUtils、GXCurrentRequestContextUtils、wrapper/mdc（含跨 JDK 编译修复）、GXResultUtils、GXTokenManagerUtils、GXTraceIdContextUtils、GXValidatorUtils 评审修复，AGENTS.md 边界章节收敛，GXAuthCodeUtils 修复加固（含移除 SLF4J 静态日志依赖）与 POM 日志桥接排除修复；含反向验证记录 |

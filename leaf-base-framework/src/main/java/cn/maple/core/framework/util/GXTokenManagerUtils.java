@@ -13,6 +13,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.ClassUtils;
 
+/**
+ * 用户/管理员 Token 的生成、解码与有效性校验工具。
+ *
+ * <p>生成 Token 要求 {@code expires > 0}（不支持永不过期 Token），密钥不可为空；解码复用
+ * {@link GXAuthCodeUtils} 的过期时间与签名校验。{@link #verifyTokenEffectiveness()} 在 SSO 模块
+ * 不存在时按可选依赖降级返回 {@code true}；SSO 模块存在但配置服务不可用或校验抛出异常时按失败关闭返回 {@code false}。</p>
+ */
 public class GXTokenManagerUtils {
     private static final Logger LOG = LoggerFactory.getLogger(GXTokenManagerUtils.class);
 
@@ -71,33 +78,65 @@ public class GXTokenManagerUtils {
             if (!JSONUtil.isTypeJSONObject(s)) {
                 throw new GXTokenInvalidException("Invalid token payload");
             }
-            return JSONUtil.toBean(s, Dict.class);
+            Dict decoded = JSONUtil.toBean(s, Dict.class);
+            if (decoded == null || decoded.isEmpty()) {
+                throw new GXTokenInvalidException("Invalid token payload");
+            }
+            return decoded;
         } catch (GXTokenInvalidException exception) {
             throw exception;
         } catch (JSONException exception) {
-            LOG.error("Token decode JSON failed: {}", exception.getMessage());
+            LOG.error("Token decode JSON failed: errorType={}", exception.getClass().getName());
             throw new GXTokenInvalidException("Token decode failed");
         } catch (Exception e) {
-            LOG.error("Token decode failed: {}", e.getMessage());
+            LOG.error("Token decode failed: errorType={}", e.getClass().getName());
             throw new GXTokenInvalidException("Token decode failed");
         }
     }
 
+    /**
+     * 校验 Token 有效性。
+     *
+     * <p>SSO 模块不在类路径时返回 {@code true}（可选模块降级）；SSO 模块存在但无法获取
+     * 配置服务 Bean、调用校验失败或抛出异常时返回 {@code false}（失败关闭）。</p>
+     */
     public static boolean verifyTokenEffectiveness() {
+        final Class<?> tokenConfigServiceClass;
         try {
-            Object tokenConfigService = GXSpringContextUtils.getBean(
-                    ClassUtils.forName("cn.maple.sso.service.GXTokenConfigService", GXTokenManagerUtils.class.getClassLoader()));
-            if (ObjectUtil.isNull(tokenConfigService)) {
-                LOG.debug("Token config service not found, skip token verification");
-                return Boolean.TRUE;
-            }
-            Object result = GXCommonUtils.reflectCallObjectMethod(tokenConfigService, "verifyTokenEffectiveness");
-            return Boolean.TRUE.equals(result);
+            tokenConfigServiceClass = resolveTokenConfigServiceClass();
         } catch (ClassNotFoundException e) {
             LOG.debug("leaf-base-sso module is unavailable, skip token verification");
-        } catch (Exception e) {
-            LOG.error("Token verification failed: {}", e.getMessage());
+            return true;
+        } catch (LinkageError e) {
+            LOG.error("Token config service linkage failed: type={}", e.getClass().getName());
+            return false;
         }
-        return Boolean.TRUE;
+
+        Object tokenConfigService = GXSpringContextUtils.getBean(tokenConfigServiceClass);
+        if (ObjectUtil.isNull(tokenConfigService)) {
+            LOG.warn("Token config service bean is unavailable, token verification failed");
+            return false;
+        }
+        try {
+            Object result = GXCommonUtils.reflectCallObjectMethod(tokenConfigService, "verifyTokenEffectiveness");
+            return Boolean.TRUE.equals(result);
+        } catch (Exception e) {
+            LOG.error("Token verification failed: type={}", e.getClass().getName());
+            return false;
+        }
+    }
+
+    private static Class<?> resolveTokenConfigServiceClass() throws ClassNotFoundException {
+        final String className = "cn.maple.sso.service.GXTokenConfigService";
+        final ClassLoader classLoader = GXTokenManagerUtils.class.getClassLoader();
+        try {
+            return ClassUtils.forName(className, classLoader);
+        } catch (ClassNotFoundException e) {
+            final ClassLoader contextClassLoader = Thread.currentThread().getContextClassLoader();
+            if (contextClassLoader != null && contextClassLoader != classLoader) {
+                return ClassUtils.forName(className, contextClassLoader);
+            }
+            throw e;
+        }
     }
 }

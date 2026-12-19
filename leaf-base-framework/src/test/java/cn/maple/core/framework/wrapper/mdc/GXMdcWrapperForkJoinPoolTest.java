@@ -66,6 +66,23 @@ class GXMdcWrapperForkJoinPoolTest {
     }
 
     @Test
+    void shouldPropagateMdcForInvokeAny() throws Exception {
+        List<Callable<String>> tasks = List.of(() -> MDC.get(TRACE_ID_KEY));
+
+        assertEquals(TRACE_ID_VALUE, pool.invokeAny(tasks));
+        assertEquals(TRACE_ID_VALUE, pool.invokeAny(tasks, 2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldSupportAdvancedConstructorAndPropagateMdc() throws Exception {
+        try (GXMdcWrapperForkJoinPool advancedPool = new GXMdcWrapperForkJoinPool(
+                2, GXMdcWrapperForkJoinPool.defaultForkJoinWorkerThreadFactory, null, false,
+                1, 4, 1, null, 60, TimeUnit.SECONDS)) {
+            assertEquals(TRACE_ID_VALUE, advancedPool.submit(() -> MDC.get(TRACE_ID_KEY)).get());
+        }
+    }
+
+    @Test
     void testMdcContextCleanup() throws Exception {
         Future<?> future = pool.submit(() -> {
         });
@@ -75,17 +92,16 @@ class GXMdcWrapperForkJoinPoolTest {
     }
 
     @Test
-    void testPerformance() throws Exception {
-        int taskCount = 10000;
-        long start = System.nanoTime();
+    void shouldPropagateMdcForBulkExecute() throws Exception {
+        int taskCount = 1000;
+        CountDownLatch latch = new CountDownLatch(taskCount);
         for (int i = 0; i < taskCount; i++) {
             pool.execute(() -> {
+                assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+                latch.countDown();
             });
         }
-        pool.shutdown();
-        pool.awaitTermination(10, TimeUnit.SECONDS);
-        long durationMs = (System.nanoTime() - start) / 1_000_000;
-        System.out.println("ForkJoinPool MDC传递性能测试: " + taskCount + "次任务耗时 " + durationMs + " ms");
-        assertTrue(durationMs < 2000, "性能测试未通过");
+
+        assertTrue(latch.await(10, TimeUnit.SECONDS));
     }
 }

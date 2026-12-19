@@ -5,6 +5,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -48,8 +51,35 @@ class GXMdcWrapperThreadPoolExecutorTest {
     void testSubmitMdcPropagation() throws Exception {
         Future<String> future = executor.submit(() -> MDC.get(TRACE_ID_KEY));
         String result = future.get();
-        System.out.println(result);
         assertEquals(TRACE_ID_VALUE, result);
+    }
+
+    @Test
+    void shouldPropagateMdcForSubmitInvokeAllAndInvokeAny() throws Exception {
+        assertEquals(TRACE_ID_VALUE, executor.submit(() -> MDC.get(TRACE_ID_KEY)).get());
+        executor.submit((Runnable) () -> assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY))).get();
+
+        List<Callable<String>> tasks = List.of(
+                () -> MDC.get(TRACE_ID_KEY),
+                () -> MDC.get(TRACE_ID_KEY)
+        );
+        for (Future<String> future : executor.invokeAll(tasks)) {
+            assertEquals(TRACE_ID_VALUE, future.get());
+        }
+        assertEquals(TRACE_ID_VALUE, executor.invokeAny(tasks));
+        assertEquals(TRACE_ID_VALUE, executor.invokeAny(tasks, 2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shouldNotOverrideSubmitAndInvokeMethodsThatRouteThroughExecute() {
+        assertThrows(NoSuchMethodException.class,
+                () -> GXMdcWrapperThreadPoolExecutor.class.getDeclaredMethod("submit", Callable.class));
+        assertThrows(NoSuchMethodException.class,
+                () -> GXMdcWrapperThreadPoolExecutor.class.getDeclaredMethod("submit", Runnable.class));
+        assertThrows(NoSuchMethodException.class,
+                () -> GXMdcWrapperThreadPoolExecutor.class.getDeclaredMethod("invokeAll", Collection.class));
+        assertThrows(NoSuchMethodException.class,
+                () -> GXMdcWrapperThreadPoolExecutor.class.getDeclaredMethod("invokeAny", Collection.class));
     }
 
     @Test
@@ -62,17 +92,16 @@ class GXMdcWrapperThreadPoolExecutorTest {
     }
 
     @Test
-    void testPerformance() throws Exception {
-        int taskCount = 10000;
-        long start = System.nanoTime();
+    void shouldPropagateMdcForBulkExecute() throws Exception {
+        int taskCount = 1000;
+        CountDownLatch latch = new CountDownLatch(taskCount);
         for (int i = 0; i < taskCount; i++) {
             executor.execute(() -> {
+                assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+                latch.countDown();
             });
         }
-        executor.shutdown();
-        executor.awaitTermination(10, TimeUnit.SECONDS);
-        long durationMs = (System.nanoTime() - start) / 1_000_000;
-        System.out.println("线程池MDC传递性能测试: " + taskCount + "次任务耗时 " + durationMs + " ms");
-        assertTrue(durationMs < 2000, "性能测试未通过");
+
+        assertTrue(latch.await(10, TimeUnit.SECONDS));
     }
 }

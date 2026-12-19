@@ -7,7 +7,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.*;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -120,6 +124,54 @@ class GXMdcThreadUtilsTest {
         executor.submit(wrapped).get();
         assertNull(executor.submit(() -> MDC.get(TRACE_ID_KEY)).get());
         executor.shutdown();
+    }
+
+    @Test
+    void contextIsSnapshottedWhenWrapperIsCreated() {
+        Map<String, String> context = new HashMap<>();
+        context.put("custom", "before");
+
+        Supplier<String> wrapped = GXMdcThreadUtils.wrapSupplier(() -> MDC.get("custom"), context);
+        context.put("custom", "after");
+
+        assertEquals("before", wrapped.get());
+    }
+
+    @Test
+    void wrapRestoresContextWhenTargetThrowsAndSupportsNestedWrappers() {
+        MDC.put("outer", "outer-value");
+        Runnable innerTask = () -> {
+            assertEquals("inner-value", MDC.get("inner"));
+            assertNull(MDC.get("layer"));
+            throw new IllegalStateException("boom");
+        };
+        Runnable inner = GXMdcThreadUtils.wrap(innerTask, Map.of("inner", "inner-value"));
+        Runnable outer = GXMdcThreadUtils.wrap(inner, Map.of("layer", "inner"));
+
+        assertThrows(IllegalStateException.class, outer::run);
+        assertNull(MDC.get("layer"));
+        assertNull(MDC.get("inner"));
+        assertEquals("outer-value", MDC.get("outer"));
+        assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+    }
+
+    @Test
+    void wrapWithNullContextClearsMdcAndRestoresOriginalContext() {
+        Supplier<String> wrapped = GXMdcThreadUtils.wrapSupplier(() -> MDC.get(TRACE_ID_KEY), null);
+
+        assertNull(wrapped.get());
+        assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY));
+    }
+
+    @Test
+    void biWrappersCaptureCurrentMdcContext() {
+        BiFunction<String, String, String> function = GXMdcThreadUtils.biFunctionWrapper(
+                (left, right) -> left + ":" + right + ":" + MDC.get(TRACE_ID_KEY));
+        BiConsumer<String, String> consumer = GXMdcThreadUtils.biConsumerWrapper(
+                (left, right) -> assertEquals(TRACE_ID_VALUE, MDC.get(TRACE_ID_KEY)));
+
+        assertEquals("a:b:" + TRACE_ID_VALUE, function.apply("a", "b"));
+        assertDoesNotThrow(() -> consumer.accept("a", "b"));
     }
 
     @Test

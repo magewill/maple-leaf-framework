@@ -264,6 +264,45 @@ class GXSpELToolUtilsTest {
         assertEquals("x:y", result);
     }
 
+    @Test
+    void callTargetObjectMethodUsesResolvedMethodInsteadOfSpelOverloadResolution() {
+        SampleTarget target = new SampleTarget();
+
+        assertEquals("int:7", GXSpELToolUtils.callTargetObjectMethodSpELExpression(
+                target, "accept", String.class, new Class<?>[]{int.class}, 7));
+        assertEquals("Integer:7", GXSpELToolUtils.callTargetObjectMethodSpELExpression(
+                target, "accept", String.class, new Class<?>[]{Integer.class}, 7));
+        assertEquals("String:null", GXSpELToolUtils.callTargetObjectMethodSpELExpression(
+                target, "accept", String.class, new Class<?>[]{String.class}, (Object) null));
+        assertEquals("str:null", GXSpELToolUtils.callTargetObjectMethodSpELExpression(
+                target, "nullable", String.class, new Class<?>[]{String.class}, (Object) null));
+    }
+
+    @Test
+    void callBeanMethodUsesResolvedMethodInsteadOfSpelOverloadResolution() {
+        assertEquals("int:7", GXSpELToolUtils.callBeanMethodSpELExpression(
+                SampleBean.class, "pick", String.class, new Class<?>[]{int.class}, 7));
+    }
+
+    @Test
+    void setValueBySpelExpressionReturnsNullWhenExpressionMalformed() {
+        SampleTarget target = new SampleTarget();
+        target.name = "old";
+
+        assertNull(GXSpELToolUtils.setValueBySpELExpression(target, "name +", String.class, "new"));
+        assertEquals("old", target.name);
+
+        Dict dict = Dict.create().set("name", "old");
+        assertNull(GXSpELToolUtils.setValueBySpELExpression(dict, "#data['name'] +", String.class, "new"));
+        assertEquals("old", dict.getStr("name"));
+    }
+
+    @Test
+    void callTargetObjectMethodRejectsNullParameterType() {
+        assertThrows(IllegalArgumentException.class, () -> GXSpELToolUtils.callTargetObjectMethodSpELExpression(
+                new SampleTarget(), "join", String.class, new Class<?>[]{String.class, null}, "a", "b"));
+    }
+
     static class SampleTarget {
         public String name;
         public NestedTarget nested = new NestedTarget();
@@ -275,6 +314,30 @@ class GXSpELToolUtilsTest {
         public String join(String left, String right) {
             return left + ":" + right;
         }
+
+        public String accept(int value) {
+            return "int:" + value;
+        }
+
+        public String accept(Integer value) {
+            return "Integer:" + value;
+        }
+
+        public String accept(String value) {
+            return "String:" + value;
+        }
+
+        public String accept(Object value) {
+            return "Object:" + value;
+        }
+
+        public String nullable(String value) {
+            return "str:" + value;
+        }
+
+        public String nullable(Integer value) {
+            return "int:" + value;
+        }
     }
 
     static class NestedTarget {
@@ -284,6 +347,14 @@ class GXSpELToolUtilsTest {
     static class SampleBean {
         public String join(String left, Integer right) {
             return left + ":" + right;
+        }
+
+        public String pick(int value) {
+            return "int:" + value;
+        }
+
+        public String pick(Integer value) {
+            return "Integer:" + value;
         }
     }
 

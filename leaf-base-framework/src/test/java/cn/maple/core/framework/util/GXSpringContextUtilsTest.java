@@ -89,6 +89,27 @@ class GXSpringContextUtilsTest {
         }
     }
 
+    @Test
+    void getBeanReturnsNullWhenApplicationContextIsClosed() {
+        GenericApplicationContext context = new GenericApplicationContext();
+        context.registerBean("demoString", String.class, () -> "hello");
+        context.refresh();
+        replaceApplicationContext(context);
+        context.close();
+
+        assertNull(GXSpringContextUtils.getBean("demoString"));
+        assertNull(GXSpringContextUtils.getBean(String.class));
+        assertNull(GXSpringContextUtils.getBean("demoString", String.class));
+    }
+
+    @Test
+    void getBeansReturnsMutableEmptyMapWhenContextUnavailable() {
+        Map<String, String> beans = GXSpringContextUtils.getBeans(String.class);
+
+        assertDoesNotThrow(() -> beans.put("key", "value"));
+        assertEquals("value", beans.get("key"));
+    }
+
     private static void replaceApplicationContext(ApplicationContext applicationContext) {
         ReflectionTestUtils.setField(GXApplicationContextSingleton.INSTANCE, "applicationContext", applicationContext);
     }

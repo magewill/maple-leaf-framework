@@ -3,12 +3,12 @@ package cn.maple.core.framework.util;
 import cn.hutool.core.lang.Dict;
 import cn.hutool.core.text.CharSequenceUtil;
 import cn.hutool.core.util.ObjectUtil;
-import cn.hutool.core.util.ReflectUtil;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.validation.constraints.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.expression.*;
 import org.springframework.expression.spel.SpelEvaluationException;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
@@ -27,6 +27,10 @@ import java.util.stream.Collectors;
  * <p>The parsed expression cache is shared and thread-safe. Evaluation contexts
  * are created per invocation because {@link StandardEvaluationContext} contains
  * mutable variables and must not be reused across concurrent calls.</p>
+ *
+ * <p><b>Security:</b> expressions are evaluated with {@link StandardEvaluationContext}, which allows
+ * type references and arbitrary method invocation. Callers must only pass trusted expression strings;
+ * never evaluate untrusted user input directly.</p>
  */
 public class GXSpELToolUtils {
     private static final Logger LOG = LoggerFactory.getLogger(GXSpELToolUtils.class);
@@ -47,7 +51,7 @@ public class GXSpELToolUtils {
 
     private static final Method METHOD_NOT_FOUND = initMethodNotFound();
 
-    private static final Cache<String, Method> METHOD_CACHE = Caffeine.newBuilder()
+    private static final Cache<MethodCacheKey, Method> METHOD_CACHE = Caffeine.newBuilder()
             .maximumSize(MAX_CACHE_SIZE)
             .build();
 
@@ -172,9 +176,9 @@ public class GXSpELToolUtils {
                 .addVariable("params", params)
                 .registerFunction(methodName, targetClass, methodName, methodParamTypes)
                 .build();
-        final String expressionString = CharSequenceUtil.format("#{}({})", methodName, parsePlaceholderParams(methodParamTypes, params));
-        final Expression expression = getOrCreateExpression(expressionString);
+        final String expressionString = CharSequenceUtil.format("#{}({})", methodName, parsePlaceholderParams(methodParamTypes));
         try {
+            final Expression expression = getOrCreateExpression(expressionString);
             return expression.getValue(context, clazz);
         } catch (SpelEvaluationException e) {
             LOG.error("Failed to invoke registered function: method={}, error={}", methodName, e.getMessage());
@@ -208,11 +212,13 @@ public class GXSpELToolUtils {
             LOG.warn("Spring bean not found: type={}", beanClazz.getName());
             return null;
         }
-        if (methodNotExists(beanClazz, methodName, methodParamTypes)) {
+        final Method method = getMethodFromCache(beanClazz, methodName, methodParamTypes);
+        if (Objects.isNull(method)) {
+            LOG.error(METHOD_NOT_FOUND_TIPS_TEMPLATE, beanClazz.getSimpleName(), methodName, parameterTypesToString(methodParamTypes));
             return null;
         }
 
-        return invokeRootMethod(beanObj, methodName, clazz, methodParamTypes, params);
+        return invokeRootMethod(beanObj, method, clazz, methodParamTypes, params);
     }
 
     public static <T> T callTargetObjectMethodSpELExpression(@NotNull Object targetObject, String methodName,
@@ -239,7 +245,7 @@ public class GXSpELToolUtils {
             return null;
         }
 
-        return invokeRootMethod(targetObject, methodName, clazz, methodParamTypes, params);
+        return invokeRootMethod(targetObject, method, clazz, methodParamTypes, params);
     }
 
     /**
@@ -261,17 +267,16 @@ public class GXSpELToolUtils {
         }
 
         StandardEvaluationContext context = contextBuilder(targetObject).build();
-        final Expression expression = getOrCreateExpression(expressionString);
-
         try {
+            final Expression expression = getOrCreateExpression(expressionString);
             final T oldValue = expression.getValue(context, oldValueClazz);
             expression.setValue(context, newValue);
             return oldValue;
         } catch (SpelEvaluationException e) {
-            LOG.error("Failed to set object value: expression={}, newValue={}, error={}", expressionString, newValue, e.getMessage());
+            LOG.error("Failed to set object value: expression={}, error={}", expressionString, e.getMessage());
         } catch (Exception e) {
-            LOG.error("Unexpected error while setting object value: expression={}, newValue={}, type={}, error={}",
-                    expressionString, newValue, e.getClass().getName(), e.getMessage());
+            LOG.error("Unexpected error while setting object value: expression={}, type={}, error={}",
+                    expressionString, e.getClass().getName(), e.getMessage());
         }
         return null;
     }
@@ -297,16 +302,16 @@ public class GXSpELToolUtils {
         EvaluationContext context = contextBuilder()
                 .addVariable("data", dict)
                 .build();
-        final Expression expression = getOrCreateExpression(expressionString);
         try {
+            final Expression expression = getOrCreateExpression(expressionString);
             final T oldValue = expression.getValue(context, oldValueClazz);
             expression.setValue(context, newValue);
             return oldValue;
         } catch (SpelEvaluationException e) {
-            LOG.error("Failed to set dict value: expression={}, newValue={}, error={}", expressionString, newValue, e.getMessage());
+            LOG.error("Failed to set dict value: expression={}, error={}", expressionString, e.getMessage());
         } catch (Exception e) {
-            LOG.error("Unexpected error while setting dict value: expression={}, newValue={}, type={}, error={}",
-                    expressionString, newValue, e.getClass().getName(), e.getMessage());
+            LOG.error("Unexpected error while setting dict value: expression={}, type={}, error={}",
+                    expressionString, e.getClass().getName(), e.getMessage());
         }
         return null;
     }
@@ -356,55 +361,46 @@ public class GXSpELToolUtils {
         return false;
     }
 
-    private static <T> T invokeRootMethod(Object rootObject, String methodName, Class<T> clazz,
-                                          Class<?>[] methodParamTypes, Object... params) {
-        StandardEvaluationContext context = contextBuilder(rootObject).build();
-        final String expressionString = CharSequenceUtil.format("{}({})", methodName,
-                parseArgumentParams(context, methodParamTypes, params));
-        final Expression expression = getOrCreateExpression(expressionString);
-
+    @SuppressWarnings("unchecked")
+    private static <T> T invokeRootMethod(Object rootObject, Method method, Class<T> clazz,
+                                          Class<?>[] methodParamTypes, Object[] params) {
+        final StandardEvaluationContext context = contextBuilder(rootObject).build();
         try {
-            return expression.getValue(context, clazz);
+            if (!method.trySetAccessible()) {
+                LOG.error("Failed to invoke root method: method={}, error=access denied", method.getName());
+                return null;
+            }
+            final TypeConverter converter = context.getTypeConverter();
+            final Object[] arguments = new Object[methodParamTypes.length];
+            for (int i = 0; i < methodParamTypes.length; i++) {
+                final Object param = params[i];
+                if (param == null) {
+                    arguments[i] = null;
+                    continue;
+                }
+                arguments[i] = converter.convertValue(param, TypeDescriptor.forObject(param),
+                        TypeDescriptor.valueOf(methodParamTypes[i]));
+            }
+            final Object result = method.invoke(rootObject, arguments);
+            if (result == null) {
+                return null;
+            }
+            return (T) converter.convertValue(result, TypeDescriptor.forObject(result), TypeDescriptor.valueOf(clazz));
         } catch (SpelEvaluationException e) {
-            LOG.error("Failed to invoke root method: method={}, error={}", methodName, e.getMessage());
+            LOG.error("Failed to invoke root method: method={}, error={}", method.getName(), e.getMessage());
         } catch (Exception e) {
             LOG.error("Unexpected error while invoking root method: method={}, type={}, error={}",
-                    methodName, e.getClass().getName(), e.getMessage());
+                    method.getName(), e.getClass().getName(), e.getMessage());
         }
         return null;
     }
 
-    private static String parsePlaceholderParams(Class<?>[] methodParamTypes, Object... params) {
-        params = normalizeParams(params);
+    private static String parsePlaceholderParams(Class<?>[] methodParamTypes) {
         StringBuilder methodParam = new StringBuilder();
         for (int i = 0; i < methodParamTypes.length; i++) {
-            if (i >= params.length) {
-                methodParam.append("null , ");
-                continue;
-            }
             methodParam.append("#params[").append(i).append("] , ");
         }
         return trimLastComma(methodParam);
-    }
-
-    private static String parseArgumentParams(EvaluationContext context, Class<?>[] methodParamTypes, Object... params) {
-        params = normalizeParams(params);
-        StringBuilder methodParam = new StringBuilder();
-        try {
-            for (int i = 0; i < methodParamTypes.length; i++) {
-                if (i >= params.length || params[i] == null) {
-                    methodParam.append("null , ");
-                    continue;
-                }
-                final String name = "p" + i;
-                context.setVariable(name, params[i]);
-                methodParam.append("#").append(name).append(" , ");
-            }
-            return trimLastComma(methodParam);
-        } catch (Exception e) {
-            LOG.error("Failed to parse method arguments: type={}, error={}", e.getClass().getName(), e.getMessage());
-            return "";
-        }
     }
 
     private static String trimLastComma(StringBuilder methodParam) {
@@ -412,7 +408,15 @@ public class GXSpELToolUtils {
     }
 
     private static Class<?>[] normalizeParameterTypes(Class<?>[] methodParamTypes) {
-        return methodParamTypes == null ? new Class[0] : methodParamTypes;
+        if (methodParamTypes == null) {
+            return new Class<?>[0];
+        }
+        for (Class<?> parameterType : methodParamTypes) {
+            if (parameterType == null) {
+                throw new IllegalArgumentException("Method parameter type must not be null.");
+            }
+        }
+        return methodParamTypes;
     }
 
     private static Object[] normalizeParams(Object[] params) {
@@ -443,15 +447,12 @@ public class GXSpELToolUtils {
 
     private static Method getMethodFromCache(Class<?> targetClass, String methodName, Class<?>[] parameterTypes) {
         Class<?>[] actualParameterTypes = normalizeParameterTypes(parameterTypes);
-        String cacheKey = generateMethodCacheKey(targetClass, methodName, actualParameterTypes);
+        final MethodCacheKey cacheKey = new MethodCacheKey(targetClass, methodName, List.of(actualParameterTypes));
 
         Method method = METHOD_CACHE.get(cacheKey, key -> {
             try {
-                Method resolvedMethod = ReflectUtil.getMethod(targetClass, methodName, actualParameterTypes);
-                if (resolvedMethod != null) {
-                    return resolvedMethod;
-                }
-                return targetClass.getDeclaredMethod(methodName, actualParameterTypes);
+                Method resolvedMethod = findExactMethod(targetClass, methodName, actualParameterTypes);
+                return resolvedMethod == null ? METHOD_NOT_FOUND : resolvedMethod;
             } catch (Exception e) {
                 LOG.debug("Failed to resolve method: class={}, method={}, parameterTypes={}, error={}",
                         targetClass.getName(), methodName,
@@ -463,18 +464,32 @@ public class GXSpELToolUtils {
         return method == METHOD_NOT_FOUND ? null : method;
     }
 
+    /**
+     * 按形参类型精确查找方法，避免宽松匹配把包装类型误解析为基本类型重载。
+     */
+    private static Method findExactMethod(Class<?> targetClass, String methodName, Class<?>[] parameterTypes)
+            throws NoSuchMethodException {
+        try {
+            return targetClass.getMethod(methodName, parameterTypes);
+        } catch (NoSuchMethodException ignored) {
+            // 继续查找非 public 的声明方法
+        }
+        for (Class<?> current = targetClass; current != null; current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredMethod(methodName, parameterTypes);
+            } catch (NoSuchMethodException ignored) {
+                // 继续向父类查找
+            }
+        }
+        throw new NoSuchMethodException(targetClass.getName() + "#" + methodName);
+    }
+
     static long methodCacheEstimatedSize() {
         METHOD_CACHE.cleanUp();
         return METHOD_CACHE.estimatedSize();
     }
 
-    private static String generateMethodCacheKey(Class<?> clazz, String methodName, Class<?>[] parameterTypes) {
-        return clazz.getName() + "#" + methodName + "#" +
-                (parameterTypes.length > 0 ?
-                        Arrays.stream(parameterTypes)
-                                .map(Class::getName)
-                                .collect(Collectors.joining(",")) :
-                        "");
+    private record MethodCacheKey(Class<?> targetClass, String methodName, List<Class<?>> parameterTypes) {
     }
 
     public static class ContextBuilder {

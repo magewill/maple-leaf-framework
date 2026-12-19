@@ -1,5 +1,6 @@
 package cn.maple.core.framework.util;
 
+import cn.hutool.core.lang.Dict;
 import cn.hutool.http.HttpStatus;
 import cn.maple.core.framework.code.GXDefaultResultStatusCode;
 import cn.maple.core.framework.exception.GXBusinessException;
@@ -29,13 +30,18 @@ class GXResultUtilsTest {
         GXResultUtils<Object> defaultResult = GXResultUtils.error();
         GXResultUtils<Object> throwableResult = GXResultUtils.error(499, new IllegalStateException("boom"));
         GXResultUtils<Object> businessResult = GXResultUtils.error(new GXBusinessException("bad", 488));
+        GXResultUtils<Object> businessDataResult = GXResultUtils.error(489,
+                new GXBusinessException("biz", 488, Dict.create().set("field", "value")));
 
         assertEquals(HttpStatus.HTTP_INTERNAL_ERROR, defaultResult.getCode());
         assertEquals("未知异常，请联系管理员", defaultResult.getMsg());
         assertEquals(499, throwableResult.getCode());
-        assertEquals("boom", throwableResult.getMsg());
+        assertEquals("fail", throwableResult.getMsg());
         assertEquals(488, businessResult.getCode());
         assertEquals("bad", businessResult.getMsg());
+        assertEquals(489, businessDataResult.getCode());
+        assertEquals("biz", businessDataResult.getMsg());
+        assertEquals("value", ((Dict) businessDataResult.getData()).getStr("field"));
     }
 
     @Test
