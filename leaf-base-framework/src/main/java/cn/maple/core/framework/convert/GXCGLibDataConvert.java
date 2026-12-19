@@ -3,27 +3,41 @@ package cn.maple.core.framework.convert;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.convert.Convert;
 import cn.hutool.core.util.ReflectUtil;
-import cn.hutool.core.util.TypeUtil;
 import cn.hutool.json.JSONUtil;
 import cn.maple.core.framework.exception.GXBusinessException;
-import cn.maple.core.framework.util.GXCommonUtils;
+import com.google.common.reflect.TypeToken;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cglib.beans.BeanCopier;
 import org.springframework.cglib.core.Converter;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.*;
-import java.time.temporal.Temporal;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+/**
+ * 基于 Spring CGLIB {@link Converter} 的属性转换器。
+ *
+ * <p>转换规则：</p>
+ * <ul>
+ *   <li>{@code context} 约定为 setter 方法名；{@link BeanCopier} 传入 {@code "set" + propertyName}，
+ *   直接调用需要解析属性泛型时请使用相同形态。</li>
+ *   <li>数字时间戳绝对值小于 {@code 100000000000L} 视为秒，其余视为毫秒；该阈值无法区分
+ *   1973 年以前的毫秒值与秒值，调用方需明确数据单位。</li>
+ *   <li>转换失败、目标集合/Map 无法实例化、或集合/Map 源转非集合/非 Map 目标时返回 {@code null} 并记录日志。</li>
+ *   <li>空值转基本类型返回默认值；目标为 {@code Optional} 时返回 {@code Optional.empty()}。</li>
+ *   <li>属性泛型优先按 setter/getter 方法签名解析，其次按字段泛型；支持继承泛型类型变量。</li>
+ *   <li>复杂 Bean 的 Map 源、JSON 对象字符串源委托 {@link GXHutoolDataConvert} 处理；
+ *   原始 {@code Map} 目标默认返回无序 {@code HashMap}，需要顺序请声明 {@code LinkedHashMap}。</li>
+ * </ul>
+ */
 @Slf4j
 public class GXCGLibDataConvert implements Converter {
     /**
      * 转换器缓存：以目标类型为 {@link ClassValue} 槽位。
      *
-     * <p>不能用弱键 Map：缓存值（本类 → {@link ClassMetadata} → {@link Field}）会经
+     * <p>不能用弱键 Map：缓存值（本类 → {@link ClassMetadata} → 字段类型）会经
      * {@link Field#getDeclaringClass()} 强引用回键本身，弱键因此永远等不到回收。
      * 改用 {@link ClassValue} 后条目生命周期由目标类绑定，类卸载时一并释放。</p>
      */
@@ -34,7 +48,7 @@ public class GXCGLibDataConvert implements Converter {
         }
     };
 
-    /** 字段元数据缓存：原因同 {@link #CONVERTER_CACHE}，值里的 {@link Field} 反向强引用目标类。 */
+    /** 字段/属性元数据缓存：原因同 {@link #CONVERTER_CACHE}，值里的 {@link Field} 反向强引用目标类。 */
     private static final ClassValue<ClassMetadata> CLASS_METADATA_CACHE = new ClassValue<>() {
         @Override
         protected ClassMetadata computeValue(Class<?> type) {
@@ -63,6 +77,13 @@ public class GXCGLibDataConvert implements Converter {
         this.classMetadata = CLASS_METADATA_CACHE.get(targetClass);
     }
 
+    /**
+     * 获取绑定到目标类型的转换器，结果按目标类型缓存。
+     *
+     * @param targetClass 目标类型，不可为 null
+     * @return 共享的转换器实例
+     * @throws GXBusinessException targetClass 为 null 时抛出
+     */
     public static GXCGLibDataConvert getConverter(Class<?> targetClass) {
         if (targetClass == null) {
             throw new GXBusinessException("targetClass must not be null");
@@ -80,21 +101,61 @@ public class GXCGLibDataConvert implements Converter {
             return ClassMetadata.EMPTY;
         }
         try {
+            TypeToken<?> typeToken = TypeToken.of(clazz);
             Field[] fields = ReflectUtil.getFields(clazz);
-            Map<String, Field> fieldCache = new HashMap<>(Math.max(16, fields.length));
-            Map<String, Type> genericTypeCache = new HashMap<>(Math.max(16, fields.length));
+            Map<String, Type> fieldTypeCache = new HashMap<>(Math.max(16, fields.length * 2));
             for (Field field : fields) {
                 if (Modifier.isStatic(field.getModifiers())) {
                     continue;
                 }
-                fieldCache.putIfAbsent(field.getName(), field);
-                genericTypeCache.putIfAbsent(field.getName(), field.getGenericType());
+                fieldTypeCache.putIfAbsent(field.getName(), typeToken.resolveType(field.getGenericType()).getType());
             }
-            return new ClassMetadata(Collections.unmodifiableMap(fieldCache), Collections.unmodifiableMap(genericTypeCache));
+            // 方法按签名排序，避免 getMethods() 顺序差异导致重载 setter 选择不稳定；setter 优先于 getter
+            Method[] methods = clazz.getMethods();
+            Arrays.sort(methods, Comparator.comparing(Method::toGenericString));
+            Map<String, List<Type>> accessorTypeCache = new HashMap<>(Math.max(16, methods.length));
+            for (Method method : methods) {
+                if (Modifier.isStatic(method.getModifiers()) || method.getDeclaringClass() == Object.class) {
+                    continue;
+                }
+                String methodName = method.getName();
+                if (methodName.startsWith("set") && methodName.length() > 3 && method.getParameterCount() == 1) {
+                    addAccessorType(accessorTypeCache, normalizePropertyName(methodName.substring(3)),
+                            typeToken.resolveType(method.getGenericParameterTypes()[0]).getType());
+                }
+            }
+            for (Method method : methods) {
+                if (Modifier.isStatic(method.getModifiers()) || method.getDeclaringClass() == Object.class) {
+                    continue;
+                }
+                String methodName = method.getName();
+                if (methodName.startsWith("get") && methodName.length() > 3 && method.getParameterCount() == 0
+                        && method.getReturnType() != void.class) {
+                    addAccessorType(accessorTypeCache, normalizePropertyName(methodName.substring(3)),
+                            typeToken.resolveType(method.getGenericReturnType()).getType());
+                } else if (methodName.startsWith("is") && methodName.length() > 2 && method.getParameterCount() == 0
+                        && (method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class)) {
+                    addAccessorType(accessorTypeCache, normalizePropertyName(methodName.substring(2)),
+                            typeToken.resolveType(method.getGenericReturnType()).getType());
+                }
+            }
+            Map<String, List<Type>> unmodifiableAccessorTypes = new HashMap<>(accessorTypeCache.size());
+            accessorTypeCache.forEach((property, types) -> unmodifiableAccessorTypes.put(property, List.copyOf(types)));
+            return new ClassMetadata(Collections.unmodifiableMap(fieldTypeCache), Collections.unmodifiableMap(unmodifiableAccessorTypes));
         } catch (Exception e) {
             // 带上堆栈：这里返回 EMPTY 后该类型的所有转换都会"字段全空"，只留一行 message 无法定位根因
             log.warn("Build field metadata for {} failed, fallback to empty metadata", clazz.getName(), e);
             return ClassMetadata.EMPTY;
+        }
+    }
+
+    private static void addAccessorType(Map<String, List<Type>> accessorTypeCache, @Nullable String propertyName, Type type) {
+        if (propertyName == null) {
+            return;
+        }
+        List<Type> types = accessorTypeCache.computeIfAbsent(propertyName, key -> new ArrayList<>(2));
+        if (!types.contains(type)) {
+            types.add(type);
         }
     }
 
@@ -109,96 +170,113 @@ public class GXCGLibDataConvert implements Converter {
                 || Boolean.class == clazz
                 || Character.class == clazz
                 || CharSequence.class.isAssignableFrom(clazz)
-                || isDateTimeType(clazz);
+                || GXDataConvertSupport.isDateTimeType(clazz);
     }
 
-    private static boolean isDateTimeType(Class<?> clazz) {
-        return Date.class.isAssignableFrom(clazz)
-                || Calendar.class.isAssignableFrom(clazz)
-                || Temporal.class.isAssignableFrom(clazz);
+    private static @Nullable String normalizePropertyName(String namePart) {
+        if (namePart == null || namePart.isEmpty()) {
+            return null;
+        }
+        if (namePart.length() == 1) {
+            return namePart.toLowerCase(Locale.ROOT);
+        }
+        if (Character.isUpperCase(namePart.charAt(0)) && Character.isLowerCase(namePart.charAt(1))) {
+            return Character.toLowerCase(namePart.charAt(0)) + namePart.substring(1);
+        }
+        return namePart;
     }
 
-    private static boolean isAssignableValue(Class<?> targetClass, Object value) {
-        if (value == null) {
-            return !targetClass.isPrimitive();
-        }
-        if (targetClass.isInstance(value)) {
-            return true;
-        }
-        Class<?> wrapperClass = primitiveToWrapper(targetClass);
-        return wrapperClass != targetClass && wrapperClass.isInstance(value);
-    }
-
-    private static boolean canReturnDirectly(Class<?> targetClass, Object value, @Nullable String propertyName) {
-        if (propertyName != null && targetClass == Optional.class && value instanceof Optional<?>) {
-            return false;
-        }
-        if (propertyName != null && (value instanceof Collection<?> || value instanceof Map<?, ?> || value.getClass().isArray())) {
-            return false;
-        }
-        return !Collection.class.isAssignableFrom(targetClass) && !Map.class.isAssignableFrom(targetClass) && !targetClass.isArray();
-    }
-
-    private static Class<?> primitiveToWrapper(Class<?> clazz) {
-        if (!clazz.isPrimitive()) {
-            return clazz;
-        }
-        if (clazz == int.class) return Integer.class;
-        if (clazz == long.class) return Long.class;
-        if (clazz == boolean.class) return Boolean.class;
-        if (clazz == double.class) return Double.class;
-        if (clazz == float.class) return Float.class;
-        if (clazz == short.class) return Short.class;
-        if (clazz == byte.class) return Byte.class;
-        if (clazz == char.class) return Character.class;
-        if (clazz == void.class) return Void.class;
-        return clazz;
-    }
-
+    /**
+     * 按目标类型与上下文转换属性值。
+     *
+     * @param sourceValue 源值，可为 null
+     * @param targetClass 目标类型，可为 null（直接返回 null）
+     * @param context     转换上下文；{@link BeanCopier} 传入 setter 方法名（如 {@code setItems}），
+     *                    也可传 null；解析属性泛型依赖其与 setter 名一致的形态
+     * @return 转换后的值；转换失败或目标集合/Map 无法实例化时返回 null
+     */
     @Override
     @SuppressWarnings({"rawtypes", "unchecked"})
     public @Nullable Object convert(@Nullable Object sourceValue, Class targetClass, @Nullable Object context) {
         if (targetClass == null) {
             return null;
         }
+        String propertyName = context instanceof String ? getPropertyName((String) context) : null;
+        return convertValue(sourceValue, resolvePropertyType(propertyName, targetClass), propertyName);
+    }
+
+    private Type resolvePropertyType(@Nullable String propertyName, Class<?> targetClass) {
+        if (propertyName == null) {
+            return targetClass;
+        }
+        List<Type> accessorTypes = classMetadata.accessorTypeCache().get(propertyName);
+        if (accessorTypes != null) {
+            for (Type accessorType : accessorTypes) {
+                if (GXDataConvertSupport.resolveClass(accessorType) == targetClass) {
+                    return accessorType;
+                }
+            }
+            for (Type accessorType : accessorTypes) {
+                if (isAssignablePropertyType(accessorType, targetClass)) {
+                    return accessorType;
+                }
+            }
+        }
+        Type fieldType = classMetadata.fieldTypeCache().get(propertyName);
+        return isAssignablePropertyType(fieldType, targetClass) ? fieldType : targetClass;
+    }
+
+    private boolean isAssignablePropertyType(@Nullable Type propertyType, Class<?> targetClass) {
+        if (propertyType == null) {
+            return false;
+        }
+        Class<?> propertyClass = GXDataConvertSupport.resolveClass(propertyType);
+        return propertyClass != null && targetClass.isAssignableFrom(propertyClass);
+    }
+
+    private @Nullable Object convertValue(@Nullable Object sourceValue, Type targetType, @Nullable String propertyName) {
+        Class<?> targetClass = resolveClass(targetType, Object.class);
         if (sourceValue == null) {
             if (targetClass == Optional.class) {
                 return Optional.empty();
             }
-            return targetClass.isPrimitive() ? GXCommonUtils.getClassDefaultValue(targetClass) : null;
+            return targetClass.isPrimitive() ? GXDataConvertSupport.primitiveDefaultValue(targetClass) : null;
         }
 
-        String propertyName = context instanceof String ? getPropertyName((String) context) : null;
         Class<?> sourceClass = sourceValue.getClass();
-        if (targetClass == Object.class || (isAssignableValue(targetClass, sourceValue) && canReturnDirectly(targetClass, sourceValue, propertyName))) {
+        if (targetClass == Object.class) {
+            return sourceValue;
+        }
+        if (targetClass != Optional.class && GXDataConvertSupport.isAssignableValue(targetClass, sourceValue)
+                && GXDataConvertSupport.canReturnDirectly(targetClass)) {
             return sourceValue;
         }
 
         try {
             if (targetClass.isEnum()) {
-                return handleEnumConversion(targetClass, sourceValue);
+                return GXDataConvertSupport.convertEnum(targetClass, sourceValue);
             }
-            if (isDateTimeType(targetClass)) {
-                return Convert.convert(targetClass, sourceValue);
+            if (GXDataConvertSupport.isDateTimeType(targetClass)) {
+                return GXDataConvertSupport.convertDateTime(targetClass, sourceValue);
             }
             if (targetClass == Optional.class) {
-                return handleOptionalConversion(propertyName, sourceValue);
+                return handleOptionalConversion(targetType, sourceValue);
             }
             if (sourceValue instanceof CharSequence charSequence) {
-                return handleStringSourceConversion(targetClass, propertyName, charSequence.toString());
+                return handleStringSourceConversion(targetType, targetClass, charSequence.toString());
             }
             if (sourceValue instanceof Collection<?> collection) {
-                return handleCollectionSourceConversion(targetClass, propertyName, collection);
+                return handleCollectionSourceConversion(targetType, targetClass, collection);
             }
             if (sourceClass.isArray()) {
-                return handleArraySourceConversion(targetClass, propertyName, sourceValue);
+                return handleArraySourceConversion(targetType, targetClass, sourceValue);
             }
             if (sourceValue instanceof Map<?, ?> map) {
-                return handleMapSourceConversion(targetClass, propertyName, map);
+                return handleMapSourceConversion(targetType, targetClass, map);
             }
             if (isComplexBean(sourceClass) && (isComplexBean(targetClass) || Map.class.isAssignableFrom(targetClass))) {
                 if (Map.class.isAssignableFrom(targetClass)) {
-                    return BeanUtil.beanToMap(sourceValue);
+                    return handleMapSourceConversion(targetType, targetClass, BeanUtil.beanToMap(sourceValue));
                 }
                 Object targetInstance = ReflectUtil.newInstanceIfPossible(targetClass);
                 if (targetInstance == null) {
@@ -209,36 +287,29 @@ public class GXCGLibDataConvert implements Converter {
                 return targetInstance;
             }
 
-            Object convertedValue = Convert.convertWithCheck(targetClass, sourceValue, null, false);
-            if (convertedValue != null && (targetClass.isInstance(convertedValue) || isAssignableValue(targetClass, convertedValue))) {
+            Object convertedValue = Convert.convertWithCheck(targetType, sourceValue, null, false);
+            if (convertedValue != null && (targetClass.isInstance(convertedValue) || GXDataConvertSupport.isAssignableValue(targetClass, convertedValue))) {
                 return convertedValue;
             }
             return null;
         } catch (Exception e) {
-            log.warn("Convert property [{}] from {} to {} failed: {} - {}",
+            log.warn("Convert property [{}] from {} to {} failed: {}",
                     propertyName != null ? propertyName : "N/A",
                     sourceClass.getName(),
                     targetClass.getName(),
-                    e.getClass().getName(),
-                    e.getMessage());
+                    e.getClass().getName());
             return null;
         }
     }
 
-    private @Nullable String getPropertyName(@Nullable String setterName) {
+    private static @Nullable String getPropertyName(@Nullable String setterName) {
         if (setterName == null) {
             return null;
         }
         return SETTER_PROPERTY_CACHE.computeIfAbsent(setterName, key -> {
             if (key.startsWith("set") && key.length() > 3) {
-                String propertyNamePart = key.substring(3);
-                if (propertyNamePart.length() == 1) {
-                    return propertyNamePart.toLowerCase();
-                }
-                if (Character.isUpperCase(propertyNamePart.charAt(0)) && Character.isLowerCase(propertyNamePart.charAt(1))) {
-                    return Character.toLowerCase(propertyNamePart.charAt(0)) + propertyNamePart.substring(1);
-                }
-                return propertyNamePart;
+                String propertyName = normalizePropertyName(key.substring(3));
+                return propertyName == null ? key : propertyName;
             }
             return key;
         });
@@ -254,205 +325,167 @@ public class GXCGLibDataConvert implements Converter {
                 && !Boolean.class.isAssignableFrom(clazz)
                 && !Character.class.isAssignableFrom(clazz)
                 && !CharSequence.class.isAssignableFrom(clazz)
-                && !isDateTimeType(clazz)
+                && !GXDataConvertSupport.isDateTimeType(clazz)
                 && !Map.class.isAssignableFrom(clazz)
                 && !Collection.class.isAssignableFrom(clazz);
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private @Nullable Object handleEnumConversion(Class<?> targetEnumClass, Object sourceValue) {
-        if (targetEnumClass.isInstance(sourceValue)) {
-            return sourceValue;
-        }
-        Object[] enumConstants = targetEnumClass.getEnumConstants();
-        if (enumConstants == null || enumConstants.length == 0) {
-            return null;
-        }
-        if (sourceValue instanceof CharSequence charSequence) {
-            String enumName = charSequence.toString().trim();
-            if (enumName.isEmpty()) {
-                return null;
-            }
-            try {
-                return Enum.valueOf((Class<Enum>) targetEnumClass, enumName);
-            } catch (IllegalArgumentException ignored) {
-                for (Object enumConstant : enumConstants) {
-                    if (((Enum<?>) enumConstant).name().equalsIgnoreCase(enumName)) {
-                        return enumConstant;
-                    }
-                }
-            }
-        } else if (sourceValue instanceof Number number) {
-            int ordinal = number.intValue();
-            if (ordinal >= 0 && ordinal < enumConstants.length) {
-                return enumConstants[ordinal];
-            }
-        } else if (sourceValue.getClass().isEnum()) {
-            try {
-                return Enum.valueOf((Class<Enum>) targetEnumClass, ((Enum<?>) sourceValue).name());
-            } catch (IllegalArgumentException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private @Nullable Object handleOptionalConversion(@Nullable String propertyName, Object sourceValue) {
-        Type valueType = getGenericTypeArgumentForTarget(propertyName, Optional.class, 0);
-        Class<?> valueClass = resolveClass(valueType, Object.class);
+    private @Nullable Object handleOptionalConversion(Type targetType, Object sourceValue) {
+        Type valueType = GXDataConvertSupport.getTypeArgument(targetType, 0);
         if (sourceValue instanceof Optional<?> optional) {
-            return optional.map(item -> valueClass == Object.class ? item : convert(item, valueClass, null));
+            return optional.map(item -> convertOptionalItem(item, valueType));
         }
-        Object convertedValue = valueClass == Object.class ? sourceValue : convert(sourceValue, valueClass, null);
-        return Optional.ofNullable(convertedValue);
+        return Optional.ofNullable(convertOptionalItem(sourceValue, valueType));
     }
 
-    private @Nullable Object handleStringSourceConversion(Class<?> targetClass, @Nullable String propertyName, String sourceValueStr) {
+    private @Nullable Object convertOptionalItem(@Nullable Object value, @Nullable Type valueType) {
+        if (valueType == null || valueType == Object.class) {
+            return value;
+        }
+        return convertValue(value, valueType, null);
+    }
+
+    private @Nullable Object handleStringSourceConversion(Type targetType, Class<?> targetClass, String sourceValueStr) {
         if (String.class.equals(targetClass)) {
             return sourceValueStr;
         }
         if (JSONUtil.isTypeJSONObject(sourceValueStr)) {
-            return handleJsonObjectStringConversion(targetClass, sourceValueStr, propertyName);
+            return handleJsonObjectStringConversion(targetType, targetClass, sourceValueStr);
         }
         if (JSONUtil.isTypeJSONArray(sourceValueStr)) {
-            return handleJsonArrayStringConversion(targetClass, sourceValueStr, propertyName);
+            return handleJsonArrayStringConversion(targetType, targetClass, sourceValueStr);
         }
-        return Convert.convertWithCheck(targetClass, sourceValueStr, null, false);
+        return Convert.convertWithCheck(targetType, sourceValueStr, null, false);
     }
 
-    private @Nullable Object handleJsonObjectStringConversion(Class<?> targetClass, String jsonObjectStr, @Nullable String propertyName) {
+    private @Nullable Object handleJsonObjectStringConversion(Type targetType, Class<?> targetClass, String jsonObjectStr) {
         try {
             if (Map.class.isAssignableFrom(targetClass)) {
                 Map<?, ?> intermediateMap = JSONUtil.toBean(jsonObjectStr, Map.class);
-                return handleMapSourceConversion(targetClass, propertyName, intermediateMap);
+                return handleMapSourceConversion(targetType, targetClass, intermediateMap);
             }
             if (isComplexBean(targetClass)) {
-                return JSONUtil.toBean(jsonObjectStr, targetClass);
+                return GXHutoolDataConvert.staticConvert(targetType, jsonObjectStr);
             }
-            return Convert.convertWithCheck(targetClass, jsonObjectStr, null, false);
+            return Convert.convertWithCheck(targetType, jsonObjectStr, null, false);
         } catch (Exception e) {
-            log.warn("Convert JSON object string to {} failed: {}", targetClass.getName(), e.getMessage());
+            log.warn("Convert JSON object string to {} failed: {}", targetClass.getName(), e.getClass().getName());
             return null;
         }
     }
 
-    private @Nullable Object handleJsonArrayStringConversion(Class<?> targetClass, String jsonArrayStr, @Nullable String propertyName) {
+    private @Nullable Object handleJsonArrayStringConversion(Type targetType, Class<?> targetClass, String jsonArrayStr) {
         if (!Collection.class.isAssignableFrom(targetClass) && !targetClass.isArray()) {
             return null;
         }
-
-        Type targetComponentType = targetClass.isArray()
-                ? targetClass.getComponentType()
-                : getGenericTypeArgumentForTarget(propertyName, targetClass, 0);
-        Class<?> targetComponentClass = resolveClass(targetComponentType, Object.class);
-
+        Type targetComponentType = resolveComponentType(targetType, targetClass);
         try {
             List<?> parsedList = JSONUtil.parseArray(jsonArrayStr);
-            return convertElementsToTarget(targetClass, targetComponentClass, parsedList);
+            return convertElementsToTarget(targetClass, targetComponentType, parsedList);
         } catch (Exception e) {
-            log.warn("Convert JSON array string to {} failed: {}", targetClass.getName(), e.getMessage());
+            log.warn("Convert JSON array string to {} failed: {}", targetClass.getName(), e.getClass().getName());
             return null;
         }
     }
 
-    private @Nullable Object handleCollectionSourceConversion(Class<?> targetClass, @Nullable String propertyName, Collection<?> sourceCollection) {
+    private @Nullable Object handleCollectionSourceConversion(Type targetType, Class<?> targetClass, Collection<?> sourceCollection) {
         if (!Collection.class.isAssignableFrom(targetClass) && !targetClass.isArray()) {
-            return Convert.convertWithCheck(targetClass, sourceCollection, null, false);
+            return null;
         }
-        Type targetComponentType = targetClass.isArray()
-                ? targetClass.getComponentType()
-                : getGenericTypeArgumentForTarget(propertyName, targetClass, 0);
-        Class<?> targetComponentClass = resolveClass(targetComponentType, Object.class);
-        return convertElementsToTarget(targetClass, targetComponentClass, sourceCollection);
+        Type targetComponentType = resolveComponentType(targetType, targetClass);
+        return convertElementsToTarget(targetClass, targetComponentType, sourceCollection);
     }
 
-    private @Nullable Object handleArraySourceConversion(Class<?> targetClass, @Nullable String propertyName, Object sourceArray) {
+    private @Nullable Object handleArraySourceConversion(Type targetType, Class<?> targetClass, Object sourceArray) {
         int length = Array.getLength(sourceArray);
         List<Object> sourceList = new ArrayList<>(length);
         for (int i = 0; i < length; i++) {
             sourceList.add(Array.get(sourceArray, i));
         }
-        return handleCollectionSourceConversion(targetClass, propertyName, sourceList);
+        return handleCollectionSourceConversion(targetType, targetClass, sourceList);
     }
 
-    private @Nullable Object convertElementsToTarget(Class<?> targetClass, Class<?> targetComponentClass, Collection<?> sourceCollection) {
+    private @Nullable Type resolveComponentType(Type targetType, Class<?> targetClass) {
+        if (targetClass.isArray()) {
+            return targetClass.getComponentType();
+        }
+        return GXDataConvertSupport.getTypeArgument(targetType, 0);
+    }
+
+    private @Nullable Object convertElementsToTarget(Class<?> targetClass, @Nullable Type targetComponentType, Collection<?> sourceCollection) {
+        Type effectiveComponentType = targetComponentType == null ? Object.class : targetComponentType;
+        Class<?> targetComponentClass = resolveClass(effectiveComponentType, Object.class);
         if (targetClass.isArray()) {
             Object resultArray = Array.newInstance(targetComponentClass, sourceCollection.size());
             int i = 0;
             for (Object sourceItem : sourceCollection) {
-                Object convertedItem = sourceItem;
-                if (sourceItem == null) {
-                    convertedItem = targetComponentClass.isPrimitive() ? GXCommonUtils.getClassDefaultValue(targetComponentClass) : null;
-                } else if (targetComponentClass != Object.class && !isAssignableValue(targetComponentClass, sourceItem)) {
-                    convertedItem = convert(sourceItem, targetComponentClass, null);
-                    if (convertedItem == null && targetComponentClass.isPrimitive()) {
-                        convertedItem = GXCommonUtils.getClassDefaultValue(targetComponentClass);
-                    }
+                Object convertedItem = convertElement(sourceItem, effectiveComponentType, targetComponentClass);
+                if (convertedItem == null && targetComponentClass.isPrimitive()) {
+                    convertedItem = GXDataConvertSupport.primitiveDefaultValue(targetComponentClass);
                 }
                 Array.set(resultArray, i++, convertedItem);
             }
             return resultArray;
         }
 
-        Collection<Object> resultCollection = newTargetCollection(targetClass, sourceCollection.size());
+        Collection<Object> resultCollection = GXDataConvertSupport.newTargetCollection(targetClass, sourceCollection.size(), effectiveComponentType);
+        if (resultCollection == null) {
+            log.warn("Cannot instantiate target collection type {}", targetClass.getName());
+            return null;
+        }
         for (Object sourceItem : sourceCollection) {
-            if (sourceItem == null || targetComponentClass == Object.class || isAssignableValue(targetComponentClass, sourceItem)) {
-                resultCollection.add(sourceItem);
-            } else {
-                resultCollection.add(convert(sourceItem, targetComponentClass, null));
+            Object convertedItem = convertElement(sourceItem, effectiveComponentType, targetComponentClass);
+            if (GXDataConvertSupport.rejectsNullElements(resultCollection) && convertedItem == null) {
+                continue;
             }
+            if (GXDataConvertSupport.requiresComparableElements(resultCollection)
+                    && convertedItem != null && !(convertedItem instanceof Comparable<?>)) {
+                convertedItem = convertedItem.toString();
+            }
+            resultCollection.add(convertedItem);
         }
         return resultCollection;
     }
 
-    @SuppressWarnings("unchecked")
-    private Collection<Object> newTargetCollection(Class<?> targetClass, int size) {
-        if (targetClass.equals(List.class) || targetClass.equals(Collection.class) || targetClass.equals(ArrayList.class)) {
-            return new ArrayList<>(size);
+    private @Nullable Object convertElement(@Nullable Object sourceItem, Type componentType, Class<?> componentClass) {
+        if (componentClass == Object.class) {
+            return GXDataConvertSupport.normalizeJsonValue(sourceItem);
         }
-        if (targetClass.equals(Set.class) || targetClass.equals(HashSet.class)) {
-            return new HashSet<>(size);
-        }
-        if (targetClass.equals(LinkedHashSet.class)) {
-            return new LinkedHashSet<>(size);
-        }
-        Collection<Object> result = (Collection<Object>) ReflectUtil.newInstanceIfPossible(targetClass);
-        return result != null ? result : new ArrayList<>(size);
+        return convertValue(sourceItem, componentType, null);
     }
 
-    @SuppressWarnings("unchecked")
-    private @Nullable Object handleMapSourceConversion(Class<?> targetClass, @Nullable String propertyName, Map<?, ?> sourceMap) {
+    private @Nullable Object handleMapSourceConversion(Type targetType, Class<?> targetClass, Map<?, ?> sourceMap) {
         if (isComplexBean(targetClass)) {
-            return GXHutoolDataConvert.staticConvert(targetClass, sourceMap);
+            return GXHutoolDataConvert.staticConvert(targetType, sourceMap);
         }
         if (!Map.class.isAssignableFrom(targetClass)) {
-            return Convert.convertWithCheck(targetClass, sourceMap, null, false);
+            return null;
         }
 
-        Type targetKeyType = getGenericTypeArgumentForTarget(propertyName, targetClass, 0);
-        Type targetValueType = getGenericTypeArgumentForTarget(propertyName, targetClass, 1);
+        Type targetKeyType = GXDataConvertSupport.getTypeArgument(targetType, 0);
+        Type targetValueType = GXDataConvertSupport.getTypeArgument(targetType, 1);
         Class<?> targetKeyClass = resolveClass(targetKeyType, Object.class);
         Class<?> targetValueClass = resolveClass(targetValueType, Object.class);
-        Map<Object, Object> resultMap = newTargetMap(targetClass, sourceMap.size());
+        Map<Object, Object> resultMap = GXDataConvertSupport.newTargetMap(targetClass, sourceMap.size(), targetKeyType);
+        if (resultMap == null) {
+            log.warn("Cannot instantiate target map type {}", targetClass.getName());
+            return null;
+        }
 
         for (Map.Entry<?, ?> entry : sourceMap.entrySet()) {
             Object sourceKey = entry.getKey();
             Object sourceValue = entry.getValue();
-            if (rejectsNullEntries(resultMap, sourceKey, sourceValue)) {
-                continue;
-            }
-
-            Object convertedKey = (sourceKey == null || targetKeyClass == Object.class || isAssignableValue(targetKeyClass, sourceKey))
+            Object convertedKey = (targetKeyType == null || targetKeyClass == Object.class)
                     ? sourceKey
-                    : convert(sourceKey, targetKeyClass, null);
-            Object convertedValue = (sourceValue == null || targetValueClass == Object.class || isAssignableValue(targetValueClass, sourceValue))
-                    ? sourceValue
-                    : convert(sourceValue, targetValueClass, null);
+                    : convertValue(sourceKey, targetKeyType, null);
+            Object convertedValue = (targetValueType == null || targetValueClass == Object.class)
+                    ? GXDataConvertSupport.normalizeJsonValue(sourceValue)
+                    : convertValue(sourceValue, targetValueType, null);
 
-            if (resultMap instanceof TreeMap && convertedKey != null && !(convertedKey instanceof Comparable<?>)) {
+            if (resultMap instanceof SortedMap<?, ?> && convertedKey != null && !(convertedKey instanceof Comparable<?>)) {
                 convertedKey = convertedKey.toString();
             }
-            if (rejectsNullEntries(resultMap, convertedKey, convertedValue)) {
+            if (GXDataConvertSupport.rejectsNullEntries(resultMap, convertedKey, convertedValue)) {
                 continue;
             }
             resultMap.put(convertedKey, convertedValue);
@@ -460,66 +493,12 @@ public class GXCGLibDataConvert implements Converter {
         return resultMap;
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<Object, Object> newTargetMap(Class<?> targetClass, int size) {
-        if (targetClass.equals(Map.class) || targetClass.equals(HashMap.class)) {
-            return new HashMap<>(size);
-        }
-        if (targetClass.equals(LinkedHashMap.class)) {
-            return new LinkedHashMap<>(size);
-        }
-        if (targetClass.equals(TreeMap.class)) {
-            return new TreeMap<>();
-        }
-        if (targetClass.equals(ConcurrentHashMap.class)) {
-            return new ConcurrentHashMap<>(size);
-        }
-        Map<Object, Object> result = (Map<Object, Object>) ReflectUtil.newInstanceIfPossible(targetClass);
-        return result != null ? result : new HashMap<>(size);
-    }
-
-    private boolean rejectsNullEntries(Map<?, ?> map, @Nullable Object key, @Nullable Object value) {
-        if (map instanceof ConcurrentHashMap<?, ?> || map instanceof Hashtable<?, ?>) {
-            return key == null || value == null;
-        }
-        if (map instanceof TreeMap<?, ?>) {
-            return key == null;
-        }
-        return false;
-    }
-
-    private @Nullable Type getGenericTypeArgumentForTarget(@Nullable String propertyName, Class<?> targetType, int index) {
-        if (propertyName == null) {
-            return null;
-        }
-        Type genericFieldType = classMetadata.genericTypeCache().get(propertyName);
-        Type cachedType = resolveParameterizedType(genericFieldType, targetType, index);
-        if (cachedType != null) {
-            return cachedType;
-        }
-
-        Field field = classMetadata.fieldCache().get(propertyName);
-        return field == null ? null : resolveParameterizedType(field.getGenericType(), targetType, index);
-    }
-
-    private @Nullable Type resolveParameterizedType(@Nullable Type genericType, Class<?> targetType, int index) {
-        if (!(genericType instanceof ParameterizedType pType)) {
-            return null;
-        }
-        Type rawType = pType.getRawType();
-        if (!(rawType instanceof Class<?> rawClass) || !targetType.isAssignableFrom(rawClass)) {
-            return null;
-        }
-        Type[] typeArguments = pType.getActualTypeArguments();
-        return index < typeArguments.length ? typeArguments[index] : null;
-    }
-
     private Class<?> resolveClass(@Nullable Type type, Class<?> defaultClass) {
-        Class<?> resolvedClass = type == null ? null : TypeUtil.getClass(type);
-        return Objects.requireNonNullElse(resolvedClass, defaultClass);
+        Class<?> resolvedClass = GXDataConvertSupport.resolveClass(type);
+        return resolvedClass != null ? resolvedClass : defaultClass;
     }
 
-    private record ClassMetadata(Map<String, Field> fieldCache, Map<String, Type> genericTypeCache) {
+    private record ClassMetadata(Map<String, Type> fieldTypeCache, Map<String, List<Type>> accessorTypeCache) {
         private static final ClassMetadata EMPTY = new ClassMetadata(Collections.emptyMap(), Collections.emptyMap());
     }
 }

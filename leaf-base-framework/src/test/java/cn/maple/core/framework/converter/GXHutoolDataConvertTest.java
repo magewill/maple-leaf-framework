@@ -6,7 +6,7 @@ import cn.hutool.core.lang.Dict;
 import cn.hutool.json.JSONObject;
 import cn.maple.core.framework.convert.GXHutoolDataConvert;
 import cn.maple.core.framework.dto.GXBaseData;
-import cn.maple.core.framework.util.GXCommonUtils;
+import cn.maple.core.framework.lang.GXDict;
 import cn.maple.core.framework.util.GXSpringContextUtils;
 import com.google.common.reflect.TypeToken;
 import org.junit.jupiter.api.AfterEach;
@@ -21,13 +21,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
@@ -38,7 +38,6 @@ class GXHutoolDataConvertTest {
 
     private GXHutoolDataConvert converter;
     private MockedStatic<GXSpringContextUtils> springContextMock;
-    private MockedStatic<GXCommonUtils> commonUtilsMock;
     private ObjectMapper objectMapper;
 
     @BeforeEach
@@ -46,13 +45,11 @@ class GXHutoolDataConvertTest {
         converter = GXHutoolDataConvert.getInstance();
         objectMapper = new ObjectMapper();
         springContextMock = mockStatic(GXSpringContextUtils.class);
-        commonUtilsMock = mockStatic(GXCommonUtils.class);
     }
 
     @AfterEach
     void tearDown() {
         springContextMock.close();
-        commonUtilsMock.close();
     }
 
     @Test
@@ -99,6 +96,111 @@ class GXHutoolDataConvertTest {
         }.getType(), "42");
 
         assertThat(result).isEqualTo(Optional.of(42));
+    }
+
+    @Test
+    @DisplayName("Optional: Optional 源值按泛型转换内部值")
+    void testOptionalSourceConvertsInnerValueByGenericType() {
+        Type type = new TypeToken<Optional<Integer>>() {
+        }.getType();
+
+        Object result = converter.convert(type, Optional.of("42"));
+
+        assertThat(result).isEqualTo(Optional.of(42));
+        assertThat(((Optional<?>) result).orElseThrow()).isInstanceOf(Integer.class);
+    }
+
+    @Test
+    @DisplayName("Map/JSON: Dict 子类目标返回目标类型实例")
+    void testDictSubclassTargetKeepsConcreteType() {
+        Object fromMap = converter.convert(GXDict.class, Map.of("a", "1"));
+        assertThat(fromMap).isInstanceOf(GXDict.class);
+        assertThat(((GXDict) fromMap).getStr("a")).isEqualTo("1");
+
+        Object fromJson = converter.convert(GXDict.class, "{\"a\":\"1\"}");
+        assertThat(fromJson).isInstanceOf(GXDict.class);
+        assertThat(((GXDict) fromJson).getStr("a")).isEqualTo("1");
+    }
+
+    @Test
+    @DisplayName("JSON数组: Object[] 元素归一化为 Dict")
+    void testJsonArrayToObjectArrayNormalizesElements() {
+        Object[] result = (Object[]) converter.convert(Object[].class, "[{\"a\":1}]");
+
+        assertThat(result).hasSize(1);
+        assertThat(result[0]).isInstanceOf(Dict.class);
+        assertThat(((Dict) result[0]).getInt("a")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Optional: 内部值转换失败返回空 Optional")
+    void testOptionalInvalidInnerValueConversionYieldsEmpty() {
+        Type type = new TypeToken<Optional<Integer>>() {
+        }.getType();
+
+        Object result = converter.convert(type, Optional.of("abc"));
+
+        assertThat(result).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    @DisplayName("日期: 数字时间戳转 java.time 与 Date 使用相同单位规则")
+    void testSecondsTimestampToJavaTimeTypes() {
+        long seconds = 1672531200L;
+        Instant expected = Instant.ofEpochSecond(seconds);
+
+        assertThat(converter.convert(Instant.class, seconds)).isEqualTo(expected);
+        assertThat(converter.convert(LocalDateTime.class, seconds))
+                .isEqualTo(LocalDateTime.ofInstant(expected, ZoneId.systemDefault()));
+        assertThat(converter.convert(Instant.class, seconds * 1000)).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("JSON对象: Dict 与子类嵌套值归一化一致")
+    void testJsonObjectToDictNormalizesNestedValues() {
+        Dict exact = (Dict) converter.convert(Dict.class, "{\"nested\":{\"b\":1}}");
+        GXDict subclass = (GXDict) converter.convert(GXDict.class, "{\"nested\":{\"b\":1}}");
+
+        assertThat(exact.get("nested")).isInstanceOf(Dict.class);
+        assertThat(subclass.get("nested")).isInstanceOf(Dict.class);
+        assertThat(((Dict) exact.get("nested")).getInt("b")).isEqualTo(1);
+        assertThat(((Dict) subclass.get("nested")).getInt("b")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("JSONObject: 子类目标返回目标类型且嵌套保持 JSONObject")
+    void testJsonObjectSubclassTargetKeepsConcreteType() {
+        Object result = converter.convert(CustomJSONObject.class, "{\"nested\":{\"b\":1}}");
+
+        assertThat(result).isInstanceOf(CustomJSONObject.class);
+        assertThat(((JSONObject) result).get("nested")).isInstanceOf(JSONObject.class);
+        assertThat(((JSONObject) ((JSONObject) result).get("nested")).get("b")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Map: setter 校验失败不被忽略")
+    void testMapToBeanDoesNotSwallowSetterFailure() {
+        assertThat(converter.convert(ValidatingBean.class, Map.of("name", "alpha"))).isNull();
+    }
+
+    @Test
+    @DisplayName("集合: EnumSet / EnumMap 按泛型实例化")
+    void testEnumSetAndEnumMapTargets() {
+        Type setType = new TypeToken<EnumSet<Status>>() {
+        }.getType();
+        Object set = converter.convert(setType, List.of("ACTIVE", "PENDING"));
+        assertThat(set).isInstanceOf(EnumSet.class).isEqualTo(EnumSet.of(Status.ACTIVE, Status.PENDING));
+
+        Type mapType = new TypeToken<EnumMap<Status, Integer>>() {
+        }.getType();
+        Object map = converter.convert(mapType, Map.of("ACTIVE", "1"));
+        assertThat(map).isInstanceOf(EnumMap.class).isEqualTo(Map.of(Status.ACTIVE, 1));
+    }
+
+    @Test
+    @DisplayName("集合: 集合源转非集合目标返回 null")
+    void testCollectionToNonCollectionTargetReturnsNull() {
+        assertThat(converter.convert(String.class, List.of("a", "b"))).isNull();
     }
 
     // ==================== staticConvert 和单例 ====================
@@ -264,7 +366,6 @@ class GXHutoolDataConvertTest {
     @Test
     @DisplayName("字符串: 空字符串转换到基本类型应返回默认值")
     void testBlankStringToBasicType() {
-        commonUtilsMock.when(() -> GXCommonUtils.getClassDefaultValue(int.class)).thenReturn(0);
         assertThat(converter.convert(int.class, "   ")).isEqualTo(0);
     }
 
@@ -282,9 +383,8 @@ class GXHutoolDataConvertTest {
     }
 
     @Test
-    @DisplayName("字符串: 普通字符串通过 GXCommonUtils 转换")
-    void testNonJsonStringUsesCommonUtils() {
-        commonUtilsMock.when(() -> GXCommonUtils.convertStrToTarget(eq("123"), eq(Integer.class))).thenReturn(123);
+    @DisplayName("字符串: 普通字符串按目标类型转换")
+    void testNonJsonStringConvertsToTargetType() {
         assertThat(converter.convert(Integer.class, "123")).isEqualTo(123);
     }
 
@@ -835,6 +935,21 @@ class GXHutoolDataConvertTest {
 
         public void setItems(List<TestData> items) {
             this.items = items;
+        }
+    }
+
+    static class CustomJSONObject extends JSONObject {
+    }
+
+    static class ValidatingBean {
+        private String name;
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            throw new IllegalArgumentException("name rejected by setter");
         }
     }
 }

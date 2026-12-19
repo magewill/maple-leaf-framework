@@ -30,3 +30,7 @@
 | CR-20261219-084 | bugfix | applied | 无 spec 变更；`util/GXAuthCodeUtils.java`；`util/GXAuthCodeUtilsTest.java`；`leaf-base-framework/AGENTS.md` | 修复默认 locale 下无过期令牌失效与空参数返回不对称，加固签名比较与令牌字符集校验，补齐 Javadoc 并登记格式层安全边界 | 2026-12-19 |
 | CR-20261219-085 | bugfix | applied | 无 spec 变更；`util/GXAuthCodeUtils.java` | 移除 GXAuthCodeUtils 的 SLF4J 静态日志依赖，修复独立运行类初始化失败 | 2026-12-19 |
 | CR-20261219-086 | bugfix | applied | 无 spec 变更；`leaf-base-framework/pom.xml`；`leaf-base-datasource/pom.xml`；`leaf-base-rabbitmq/pom.xml`；`leaf-base-webclient/pom.xml`；`leaf-base-eureka-server/pom.xml` | 修复下游依赖树泄漏 spring-boot-starter-logging 导致的 logback/log4j-to-slf4j 日志桥接冲突 | 2026-12-19 |
+| CR-20261219-087 | bugfix | applied | 无 spec 变更；`leaf-base-framework/pom.xml` | 补齐 spring-boot-starter-aspectj 的 spring-boot-starter-logging 排除，关闭下游日志桥接冲突路径 | 2026-12-19 |
+| CR-20261219-088 | bugfix | applied | 无 spec 变更；`convert/GXCGLibDataConvert.java`；`convert/GXHutoolDataConvert.java`；`convert/GXDataConvertSupport.java`；对应单测 | 修复两转换器目标接口兼容、集合空值/不可比较元素、Optional 与继承泛型、GXDict 子类、Bean→Map 泛型及跨转换器规则分裂 | 2026-12-19 |
+| CR-20261219-089 | bugfix | applied | 无 spec 变更；`convert/GXDataConvertSupport.java`；`convert/GXCGLibDataConvert.java`；`convert/GXHutoolDataConvert.java`；对应单测 | 转换器安全日志、全时间类型时间戳一致、Dict/JSONObject 归一化、嵌套 Map→Bean 校验异常、EnumSet/EnumMap 与队列边界、元数据优先级、枚举序号校验及 Javadoc | 2026-12-19 |
+| CR-20261219-090 | bugfix | applied | 无 spec 变更；`util/GXCommonUtils.java`；`util/GXCommonUtilsTest.java` | 统一 convertSourceToTarget/convertStrToTarget 的时间戳与枚举转换规则，修复 map 风格字符串首尾空白检测 | 2026-12-19 |

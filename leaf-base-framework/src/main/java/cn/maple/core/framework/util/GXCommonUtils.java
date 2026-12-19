@@ -49,13 +49,17 @@ import java.lang.management.OperatingSystemMXBean;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -394,6 +398,9 @@ public final class GXCommonUtils {
      * 这两个钩子抛出的 {@link GXBusinessException} / {@link GXBeanValidateException} 会原样透传，
      * 不会被包装成 {@link GXConvertException}，以保证上层能按业务码处理。
      *
+     * <p>简单类型分支中的日期时间与枚举目标统一走 {@link GXHutoolDataConvert}，与 Bean 拷贝路径保持
+     * 相同的时间戳秒/毫秒规则及枚举 {@code toString()} 匹配规则。
+     *
      * @return {@code source} 为 {@code null} 时返回 {@code null}
      * @throws GXConvertException 目标类型无法实例化、目标为 {@link Collection}（批量转换请使用
      *                            {@link #convertSourceListToTargetList(Collection, Class)}）或拷贝过程失败
@@ -409,7 +416,17 @@ public final class GXCommonUtils {
 
         if (ClassUtil.isSimpleTypeOrArray(tClass)) {
             try {
-                return tClass.isInstance(source) ? tClass.cast(source) : Convert.convert(tClass, source);
+                if (tClass.isInstance(source)) {
+                    return tClass.cast(source);
+                }
+                if (requiresSharedConversionRule(tClass)) {
+                    Object converted = GXHutoolDataConvert.getInstance().convert((Type) tClass, source);
+                    if (converted == null) {
+                        throw new IllegalArgumentException("Cannot convert value to " + tClass.getName());
+                    }
+                    return tClass.cast(converted);
+                }
+                return Convert.convert(tClass, source);
             } catch (Exception e) {
                 throw new GXConvertException("Convert failed", e);
             }
@@ -1149,9 +1166,10 @@ public final class GXCommonUtils {
             log.debug("Target type is null, skip string conversion");
             return null;
         }
-        if (isMapStyleString(str)) {
+        final String trimmedStr = str.trim();
+        if (isMapStyleString(trimmedStr)) {
             try {
-                return Convert.convert(targetClazz, parseMapStyleString(str));
+                return Convert.convert(targetClazz, parseMapStyleString(trimmedStr));
             } catch (Exception ex) {
                 log.warn("Failed to convert map-style string: errorType={}", ex.getClass().getName());
                 return null;
@@ -1171,6 +1189,9 @@ public final class GXCommonUtils {
         }
 
         try {
+            if (requiresSharedConversionRule(targetClazz)) {
+                return targetClazz.cast(GXHutoolDataConvert.getInstance().convert((Type) targetClazz, str));
+            }
             return Convert.convert(targetClazz, str);
         } catch (Exception ex) {
             log.debug("Direct string conversion failed: errorType={}", ex.getClass().getName());
@@ -1179,18 +1200,30 @@ public final class GXCommonUtils {
     }
 
     /**
-     * 线性判定 {@code {k=v}} 形态，语义与旧版嵌套量词正则等价：
+     * 日期时间与枚举类型统一走 {@link GXHutoolDataConvert}，保证秒/毫秒时间戳、枚举 {@code toString()}
+     * 匹配等规则与 Bean 拷贝路径一致。
+     */
+    private static boolean requiresSharedConversionRule(Class<?> targetClass) {
+        return targetClass.isEnum()
+                || Date.class.isAssignableFrom(targetClass)
+                || Calendar.class.isAssignableFrom(targetClass)
+                || Temporal.class.isAssignableFrom(targetClass);
+    }
+
+    /**
+     * 线性判定 {@code {k=v}} 形态，语义与旧版嵌套量词正则等价（忽略首尾空白）：
      * 首尾为花括号、内部不含正则行终止符，且存在两侧都有内容的 {@code =}。
      * 不使用正则匹配，避免嵌套量词在畸形输入上产生指数级回溯。
      */
     private static boolean isMapStyleString(String str) {
-        final int length = str.length();
-        if (length < 5 || str.charAt(0) != '{' || str.charAt(length - 1) != '}') {
+        final String trimmed = str.trim();
+        final int length = trimmed.length();
+        if (length < 5 || trimmed.charAt(0) != '{' || trimmed.charAt(length - 1) != '}') {
             return false;
         }
         boolean hasValidEquals = false;
         for (int i = 1; i < length - 1; i++) {
-            final char current = str.charAt(i);
+            final char current = trimmed.charAt(i);
             if (current == '\n' || current == '\r' || current == '\u0085' || current == '\u2028' || current == '\u2029') {
                 return false;
             }

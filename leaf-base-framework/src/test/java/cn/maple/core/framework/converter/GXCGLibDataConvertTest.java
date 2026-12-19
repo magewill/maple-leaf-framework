@@ -1,5 +1,6 @@
 package cn.maple.core.framework.converter;
 
+import cn.hutool.core.lang.Dict;
 import cn.maple.core.framework.convert.GXCGLibDataConvert;
 import cn.maple.core.framework.util.cglib.GXCglibUtils;
 import lombok.Data;
@@ -7,7 +8,9 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -537,9 +540,202 @@ class GXCGLibDataConvertTest {
         }
     }
 
+    @Test
+    void fillBeanSupportsSortedSetAndConcurrentMapTargetInterfaces() {
+        SortedSetHolder sortedSetHolder = GXCglibUtils.toBean(Map.of("tags", List.of("b", "a")), SortedSetHolder.class);
+        assertInstanceOf(SortedSet.class, sortedSetHolder.getTags());
+        assertEquals(List.of("a", "b"), new ArrayList<>(sortedSetHolder.getTags()));
+
+        ConcurrentMapHolder concurrentMapHolder = GXCglibUtils.toBean(Map.of("scores", Map.of("math", "98")), ConcurrentMapHolder.class);
+        assertInstanceOf(ConcurrentMap.class, concurrentMapHolder.getScores());
+        assertEquals(98, concurrentMapHolder.getScores().get("math"));
+    }
+
+    @Test
+    void convertsCollectionWithNullElementToArrayDequeBySkippingNull() {
+        Object result = GXCGLibDataConvert.getConverter(Object.class)
+                .convert(Arrays.asList("a", null, "b"), ArrayDeque.class, null);
+
+        assertInstanceOf(ArrayDeque.class, result);
+        assertEquals(List.of("a", "b"), new ArrayList<>((ArrayDeque<?>) result));
+    }
+
+    @Test
+    void convertsNonComparableElementToTreeSetAsString() {
+        Object element = new Object();
+
+        Object result = GXCGLibDataConvert.getConverter(Object.class).convert(List.of(element), TreeSet.class, null);
+
+        assertInstanceOf(TreeSet.class, result);
+        assertEquals(element.toString(), ((TreeSet<?>) result).first());
+    }
+
+    @Test
+    void fillBeanConvertsOptionalNestedGenericTypes() {
+        OptionalNestedBean bean = GXCglibUtils.toBean(Map.of(
+                "items", List.of(Map.of("code", "A", "qty", "1")),
+                "scores", Map.of("math", "98")
+        ), OptionalNestedBean.class);
+
+        assertTrue(bean.getItems().isPresent());
+        assertEquals(TargetItem.class, bean.getItems().orElseThrow().get(0).getClass());
+        assertEquals(1, bean.getItems().orElseThrow().get(0).getQty());
+        assertEquals(Optional.of(Map.of("math", 98)), bean.getScores());
+    }
+
+    @Test
+    void convertsOptionalSourceWithNestedGenericType() {
+        Object result = GXCGLibDataConvert.getConverter(OptionalNestedBean.class)
+                .convert(Optional.of(List.of(Map.of("code", "A", "qty", "1"))), Optional.class, "setItems");
+
+        assertInstanceOf(Optional.class, result);
+        List<?> items = (List<?>) ((Optional<?>) result).orElseThrow();
+        assertInstanceOf(TargetItem.class, items.get(0));
+        assertEquals(1, ((TargetItem) items.get(0)).getQty());
+    }
+
+    @Test
+    void fillBeanResolvesInheritedGenericFieldType() {
+        InheritedGenericBean bean = GXCglibUtils.toBean(
+                Map.of("items", List.of(Map.of("code", "A", "qty", "1"))),
+                InheritedGenericBean.class
+        );
+
+        assertEquals(TargetItem.class, bean.getItems().get(0).getClass());
+        assertEquals(1, bean.getItems().get(0).getQty());
+    }
+
+    @Test
+    void fillBeanResolvesGenericTypeFromGetterSetterWithoutMatchingField() {
+        GetterBackedBean bean = GXCglibUtils.toBean(
+                Map.of("items", List.of(Map.of("code", "A", "qty", "1"))),
+                GetterBackedBean.class
+        );
+
+        assertEquals(TargetItem.class, bean.getItems().get(0).getClass());
+        assertEquals(1, bean.getItems().get(0).getQty());
+    }
+
+    @Test
+    void convertsJsonArrayStringToRawListWithDictElements() {
+        Object result = GXCGLibDataConvert.getConverter(Object.class).convert("[{\"a\":1}]", List.class, null);
+
+        assertInstanceOf(List.class, result);
+        assertInstanceOf(Dict.class, ((List<?>) result).get(0));
+        assertEquals(1, ((Dict) ((List<?>) result).get(0)).getInt("a"));
+    }
+
+    @Test
+    void convertsEnumByToString() {
+        Object result = GXCGLibDataConvert.getConverter(Object.class).convert("a-code", LabeledEnum.class, null);
+
+        assertEquals(LabeledEnum.ALPHA, result);
+    }
+
+    @Test
+    void convertsSecondsTimestampToDate() {
+        Object result = GXCGLibDataConvert.getConverter(Object.class).convert(1672531200L, Date.class, null);
+
+        assertInstanceOf(Date.class, result);
+        assertEquals(1672531200000L, ((Date) result).getTime());
+    }
+
+    @Test
+    void convertsBeanSourceToTypedMapWithValueConversion() {
+        SourceWithMeta source = new SourceWithMeta();
+        source.setMeta(new SourceMeta());
+
+        TargetWithMeta target = GXCglibUtils.copy(
+                source,
+                TargetWithMeta.class,
+                GXCGLibDataConvert.getConverter(TargetWithMeta.class)
+        );
+
+        assertInstanceOf(Integer.class, target.getMeta().get("count"));
+        assertEquals(42, target.getMeta().get("count"));
+    }
+
+    @Test
+    void convertsNumericTimestampToTemporalTypes() {
+        GXCGLibDataConvert objectConverter = GXCGLibDataConvert.getConverter(Object.class);
+        long seconds = 1672531200L;
+        Instant expectedInstant = Instant.ofEpochSecond(seconds);
+
+        assertEquals(expectedInstant, objectConverter.convert(seconds, Instant.class, null));
+        assertEquals(LocalDateTime.ofInstant(expectedInstant, ZoneId.systemDefault()),
+                objectConverter.convert(seconds, LocalDateTime.class, null));
+        assertEquals(expectedInstant, objectConverter.convert(seconds * 1000, Instant.class, null));
+    }
+
+    @Test
+    void convertsEnumRejectsOverflowAndFractionalNumbers() {
+        GXCGLibDataConvert objectConverter = GXCGLibDataConvert.getConverter(Object.class);
+
+        assertEquals(Color.GREEN, objectConverter.convert(1L, Color.class, null));
+        assertEquals(Color.GREEN, objectConverter.convert(1.0, Color.class, null));
+        assertNull(objectConverter.convert(0.5, Color.class, null));
+        assertNull(objectConverter.convert(4294967296L, Color.class, null));
+    }
+
+    @Test
+    void fillBeanConvertsEnumSetAndEnumMap() {
+        EnumContainerBean bean = GXCglibUtils.toBean(Map.of(
+                "colors", List.of("RED", "GREEN"),
+                "counts", Map.of("RED", "1")
+        ), EnumContainerBean.class);
+
+        assertEquals(EnumSet.of(Color.RED, Color.GREEN), bean.getColors());
+        assertInstanceOf(EnumMap.class, bean.getCounts());
+        assertEquals(Map.of(Color.RED, 1), bean.getCounts());
+    }
+
+    @Test
+    void fillBeanDoesNotReturnPartiallyPopulatedNestedBeanWhenSetterRejects() {
+        NestedValidatingHolder holder = GXCglibUtils.toBean(
+                Map.of("nested", Map.of("name", "alpha")),
+                NestedValidatingHolder.class
+        );
+
+        assertNull(holder.getNested());
+    }
+
+    @Test
+    void fillBeanPrefersGenericAccessorTypeOverRawField() {
+        RawFieldGenericAccessorBean bean = GXCglibUtils.toBean(
+                Map.of("items", List.of(Map.of("code", "A", "qty", "1"))),
+                RawFieldGenericAccessorBean.class
+        );
+
+        assertInstanceOf(TargetItem.class, bean.getItems().get(0));
+        assertEquals(1, bean.getItems().get(0).getQty());
+    }
+
+    @Test
+    void convertsPriorityQueueWithNullAndNonComparableElements() {
+        GXCGLibDataConvert objectConverter = GXCGLibDataConvert.getConverter(Object.class);
+
+        Object comparableResult = objectConverter.convert(Arrays.asList("a", null, "b"), PriorityQueue.class, null);
+        assertInstanceOf(PriorityQueue.class, comparableResult);
+        assertEquals(Set.of("a", "b"), new HashSet<>((Collection<?>) comparableResult));
+
+        Object element = new Object();
+        Object nonComparableResult = objectConverter.convert(List.of(element), PriorityQueue.class, null);
+        assertInstanceOf(PriorityQueue.class, nonComparableResult);
+        assertEquals(element.toString(), ((PriorityQueue<?>) nonComparableResult).peek());
+    }
+
     enum Color {
         RED,
         GREEN
+    }
+
+    enum LabeledEnum {
+        ALPHA;
+
+        @Override
+        public String toString() {
+            return "a-code";
+        }
     }
 
     @Data
@@ -600,6 +796,81 @@ class GXCGLibDataConvertTest {
     @Data
     static class TargetConcurrentMapBean {
         private ConcurrentHashMap<String, Integer> scores;
+    }
+
+    @Data
+    static class SortedSetHolder {
+        private SortedSet<String> tags;
+    }
+
+    @Data
+    static class ConcurrentMapHolder {
+        private ConcurrentMap<String, Integer> scores;
+    }
+
+    @Data
+    static class OptionalNestedBean {
+        private Optional<List<TargetItem>> items;
+        private Optional<Map<String, Integer>> scores;
+    }
+
+    @Data
+    static class GenericBaseBean<T> {
+        private List<T> items;
+    }
+
+    static class InheritedGenericBean extends GenericBaseBean<TargetItem> {
+    }
+
+    static class GetterBackedBean {
+        private List<TargetItem> storage;
+
+        public List<TargetItem> getItems() {
+            return storage;
+        }
+
+        public void setItems(List<TargetItem> items) {
+            this.storage = items;
+        }
+    }
+
+    @Data
+    static class SourceMeta {
+        private String count = "42";
+    }
+
+    @Data
+    static class SourceWithMeta {
+        private SourceMeta meta;
+    }
+
+    @Data
+    static class TargetWithMeta {
+        private Map<String, Integer> meta;
+    }
+
+    @Data
+    static class EnumContainerBean {
+        private EnumSet<Color> colors;
+        private EnumMap<Color, Integer> counts;
+    }
+
+    @Data
+    static class NestedValidatingHolder {
+        private ValidatingBean nested;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static class RawFieldGenericAccessorBean {
+        private List items;
+
+        public List<TargetItem> getItems() {
+            return items;
+        }
+
+        public void setItems(List<TargetItem> items) {
+            this.items = items;
+        }
     }
 
     @Data

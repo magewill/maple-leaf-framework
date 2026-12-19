@@ -21,6 +21,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -605,6 +608,37 @@ class GXCommonUtilsTest {
     }
 
     @Test
+    void shouldUseUnifiedTimestampRuleForSimpleTimeTargets() {
+        long seconds = 1672531200L;
+        Instant expectedInstant = Instant.ofEpochSecond(seconds);
+
+        Date date = GXCommonUtils.convertSourceToTarget(seconds, Date.class, null, null);
+        assertEquals(seconds * 1000, date.getTime());
+        assertEquals(expectedInstant, GXCommonUtils.convertSourceToTarget(seconds, Instant.class, null, null));
+        assertEquals(LocalDateTime.ofInstant(expectedInstant, ZoneId.systemDefault()),
+                GXCommonUtils.convertSourceToTarget(seconds, LocalDateTime.class, null, null));
+    }
+
+    @Test
+    void shouldConvertEnumByToStringInSimpleAndStringConversion() {
+        assertEquals(LabeledStatus.ALPHA,
+                GXCommonUtils.convertSourceToTarget("a-code", LabeledStatus.class, null, null));
+        assertEquals(LabeledStatus.ALPHA, GXCommonUtils.convertStrToTarget("a-code", LabeledStatus.class));
+        assertThrows(GXConvertException.class,
+                () -> GXCommonUtils.convertSourceToTarget("missing", LabeledStatus.class, null, null));
+        assertNull(GXCommonUtils.convertStrToTarget("missing", LabeledStatus.class));
+    }
+
+    @Test
+    void shouldDetectMapStyleStringWithSurroundingWhitespace() {
+        Map<?, ?> map = GXCommonUtils.convertStrToTarget("  {name=alpha, age=18}  ", Map.class);
+
+        assertNotNull(map);
+        assertEquals("alpha", map.get("name"));
+        assertEquals("18", map.get("age"));
+    }
+
+    @Test
     void shouldDetectBase64Input() {
         assertTrue(GXCommonUtils.isBase64("YWxwaGE="));
         assertFalse(GXCommonUtils.isBase64("not base64"));
@@ -781,6 +815,15 @@ class GXCommonUtilsTest {
 
         @SuppressWarnings("unused")
         public void setAge(int age) {
+        }
+    }
+
+    enum LabeledStatus {
+        ALPHA;
+
+        @Override
+        public String toString() {
+            return "a-code";
         }
     }
 
