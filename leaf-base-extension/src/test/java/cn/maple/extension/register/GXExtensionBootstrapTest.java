@@ -1,23 +1,30 @@
 package cn.maple.extension.register;
 
+import cn.hutool.http.HttpStatus;
 import cn.maple.extension.GXBizScenario;
 import cn.maple.extension.GXExtension;
 import cn.maple.extension.GXExtensionExecutor;
 import cn.maple.extension.GXExtensionPoint;
+import cn.maple.extension.GXExtensionRepository;
 import cn.maple.extension.GXExtensions;
 import cn.maple.extension.autoconfigure.GXExtensionAutoConfiguration;
+import cn.maple.extension.exception.GXExtensionException;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GXExtensionBootstrapTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -90,6 +97,113 @@ class GXExtensionBootstrapTest {
         assertThat(firstStartup).isEqualTo(secondStartup);
         assertThat(firstStartup).contains("existing=" + FirstDuplicateStartupExtension.class.getName());
         assertThat(firstStartup).contains("duplicate=" + SecondDuplicateStartupExtension.class.getName());
+    }
+
+    @Test
+    void repeatedInitIsIdempotent() {
+        contextRunner.withUserConfiguration(RepeatableExtensionConfig.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    GXExtensionBootstrap bootstrap = context.getBean(GXExtensionBootstrap.class);
+                    GXExtensionRepository repository = context.getBean(GXExtensionRepository.class);
+                    int registered = repository.size();
+
+                    bootstrap.init();
+                    bootstrap.init();
+
+                    assertThat(repository.size()).isEqualTo(registered);
+                    assertThat(context.getBean(GXExtensionExecutor.class).execute(RepeatableStartupExtPoint.class,
+                            GXBizScenario.valueOf("repeatA"), RepeatableStartupExtPoint::name)).isEqualTo("repeatable");
+                });
+    }
+
+    @Test
+    void concurrentInitRegistersEveryAnnotatedBeanOnce() throws InterruptedException {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(
+                ConcurrentInitConfig.class)) {
+            GXExtensionRepository repository = new GXExtensionRepository();
+            GXExtensionRegister register = new GXExtensionRegister();
+            ReflectionTestUtils.setField(register, "extensionRepository", repository);
+            GXExtensionBootstrap bootstrap = new GXExtensionBootstrap();
+            ReflectionTestUtils.setField(bootstrap, "extensionRegister", register);
+            ReflectionTestUtils.setField(bootstrap, "applicationContext", context);
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+
+            Thread first = new Thread(() -> {
+                try {
+                    start.await();
+                    bootstrap.init();
+                } catch (Throwable throwable) {
+                    failure.compareAndSet(null, throwable);
+                }
+            }, "init-one");
+            Thread second = new Thread(() -> {
+                try {
+                    start.await();
+                    bootstrap.init();
+                } catch (Throwable throwable) {
+                    failure.compareAndSet(null, throwable);
+                }
+            }, "init-two");
+            first.start();
+            second.start();
+            start.countDown();
+            first.join(5000);
+            second.join(5000);
+
+            assertThat(first.isAlive()).isFalse();
+            assertThat(second.isAlive()).isFalse();
+            assertThat(failure.get()).isNull();
+            assertThat(repository.size()).isEqualTo(4);
+        }
+    }
+
+    @Test
+    void initValidatesAllAnnotatedBeansBeforeRegisteringAny() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(
+                MixedInvalidInitConfig.class)) {
+            GXExtensionRepository repository = new GXExtensionRepository();
+            GXExtensionRegister register = new GXExtensionRegister();
+            ReflectionTestUtils.setField(register, "extensionRepository", repository);
+            GXExtensionBootstrap bootstrap = new GXExtensionBootstrap();
+            ReflectionTestUtils.setField(bootstrap, "extensionRegister", register);
+            ReflectionTestUtils.setField(bootstrap, "applicationContext", context);
+
+            assertThatThrownBy(bootstrap::init)
+                    .isInstanceOf(GXExtensionException.class)
+                    .hasMessageContaining("zInvalidStartupBean")
+                    .hasMessageContaining(NotExtensionPointBean.class.getName());
+            assertThat(repository.size()).isZero();
+        }
+    }
+
+    @Test
+    void annotatedBeanNotImplementingExtensionPointFailsWithExtensionException() {
+        contextRunner.withUserConfiguration(NotExtensionPointConfig.class)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    GXExtensionException failure = findCause(Objects.requireNonNull(context.getStartupFailure()),
+                            GXExtensionException.class);
+                    assertThat(failure).isNotNull();
+                    assertThat(failure.getCode()).isEqualTo(HttpStatus.HTTP_INTERNAL_ERROR);
+                    assertThat(failure.getMessage())
+                            .contains("notExtensionPointBean")
+                            .contains(NotExtensionPointBean.class.getName())
+                            .contains("candidates=");
+                    assertThat(failure.getMessage().chars().allMatch(character -> character < 128)).isTrue();
+                });
+    }
+
+    private <T extends Throwable> T findCause(Throwable failure, Class<T> type) {
+        Throwable current = failure;
+        while (current != null) {
+            if (type.isInstance(current)) {
+                return type.cast(current);
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     private String startupFailureMessage() {
@@ -200,5 +314,43 @@ class GXExtensionBootstrapTest {
     @Configuration
     @Import(RepeatableStartupExtension.class)
     static class RepeatableExtensionConfig {
+    }
+
+    @GXExtension(bizId = "notExtensionPoint")
+    static class NotExtensionPointBean {
+    }
+
+    @Configuration
+    static class NotExtensionPointConfig {
+        @Bean("notExtensionPointBean")
+        NotExtensionPointBean notExtensionPointBean() {
+            return new NotExtensionPointBean();
+        }
+    }
+
+    @Configuration
+    static class ConcurrentInitConfig {
+        @Bean
+        RepeatableStartupExtension repeatableForInit() {
+            return new RepeatableStartupExtension();
+        }
+
+        @Bean
+        CartesianStartupExtension cartesianForInit() {
+            return new CartesianStartupExtension();
+        }
+    }
+
+    @Configuration
+    static class MixedInvalidInitConfig {
+        @Bean("aValidStartupExtension")
+        RepeatableStartupExtension aValidStartupExtension() {
+            return new RepeatableStartupExtension();
+        }
+
+        @Bean("zInvalidStartupBean")
+        NotExtensionPointBean zInvalidStartupBean() {
+            return new NotExtensionPointBean();
+        }
     }
 }

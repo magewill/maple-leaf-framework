@@ -28,6 +28,12 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
     protected <C> C locateComponent(Class<C> targetClz, GXBizScenario bizScenario) {
         Objects.requireNonNull(targetClz, "targetClz cannot be null");
         C extension = locateExtension(targetClz, bizScenario);
+        if (!targetClz.isInstance(extension)) {
+            throw new GXExtensionException("Extension implementation does not implement requested extension point: "
+                    + GXBizScenario.asciiSafe(targetClz.getName()) + ", actual="
+                    + GXBizScenario.asciiSafe(extension.getClass().getName()) + ", bizScenario="
+                    + GXBizScenario.asciiSafe(bizScenario.getUniqueIdentity()), HttpStatus.HTTP_INTERNAL_ERROR);
+        }
         logLocated(extension);
         return extension;
     }
@@ -57,21 +63,37 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
     }
 
     private <E> E locateExtensionByName(String extensionPointName, GXBizScenario bizScenario) {
-        E extension = locate(extensionPointName, bizScenario.getUniqueIdentity());
-        if (extension == null) {
-            extension = locate(extensionPointName, bizScenario.getIdentityWithDefaultScenario());
+        String exactIdentity = bizScenario.getUniqueIdentity();
+        E extension = locate(extensionPointName, exactIdentity);
+        if (extension != null) {
+            return extension;
         }
-        if (extension == null) {
-            extension = locate(extensionPointName, bizScenario.getIdentityWithDefaultUseCase());
+        String defaultScenarioIdentity = bizScenario.getIdentityWithDefaultScenario();
+        if (!defaultScenarioIdentity.equals(exactIdentity)) {
+            extension = locate(extensionPointName, defaultScenarioIdentity);
+            if (extension != null) {
+                return extension;
+            }
         }
-        if (extension == null) {
+        String defaultUseCaseIdentity = bizScenario.getIdentityWithDefaultUseCase();
+        if (!defaultUseCaseIdentity.equals(exactIdentity)
+                && !defaultUseCaseIdentity.equals(defaultScenarioIdentity)) {
+            extension = locate(extensionPointName, defaultUseCaseIdentity);
+            if (extension != null) {
+                return extension;
+            }
+        }
+        if (!DEFAULT_BIZ_SCENARIO_IDENTITY.equals(exactIdentity)
+                && !DEFAULT_BIZ_SCENARIO_IDENTITY.equals(defaultScenarioIdentity)
+                && !DEFAULT_BIZ_SCENARIO_IDENTITY.equals(defaultUseCaseIdentity)) {
             extension = locate(extensionPointName, DEFAULT_BIZ_SCENARIO_IDENTITY);
+            if (extension != null) {
+                return extension;
+            }
         }
-        if (extension == null) {
-            throw new GXExtensionException("Can not find extension with ExtensionPoint: " + extensionPointName
-                    + " BizScenario:" + bizScenario.getUniqueIdentity(), HttpStatus.HTTP_NOT_FOUND);
-        }
-        return extension;
+        throw new GXExtensionException("Can not find extension with ExtensionPoint: "
+                + GXBizScenario.asciiSafe(extensionPointName) + " BizScenario:"
+                + GXBizScenario.asciiSafe(exactIdentity), HttpStatus.HTTP_NOT_FOUND);
     }
 
     private <E> E locate(String extensionPointName, String uniqueIdentity) {

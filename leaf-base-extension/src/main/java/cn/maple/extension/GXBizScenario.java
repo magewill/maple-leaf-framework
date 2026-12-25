@@ -3,7 +3,10 @@ package cn.maple.extension;
 import lombok.Getter;
 import org.jspecify.annotations.NullMarked;
 
+import java.io.InvalidObjectException;
+import java.io.Serial;
 import java.io.Serializable;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -11,6 +14,8 @@ import java.util.Objects;
  */
 @Getter
 public final class GXBizScenario implements Serializable {
+    @Serial
+    private static final long serialVersionUID = 1L;
     public static final String DEFAULT_BIZ_ID = "#defaultBizId#";
     public static final String DEFAULT_USE_CASE = "#defaultUseCase#";
     public static final String DEFAULT_SCENARIO = "#defaultScenario#";
@@ -34,6 +39,22 @@ public final class GXBizScenario implements Serializable {
         this.identityWithDefaultUseCase = this.bizId + DOT_SEPARATOR + DEFAULT_USE_CASE + DOT_SEPARATOR + DEFAULT_SCENARIO;
     }
 
+    @Serial
+    private Object readResolve() throws InvalidObjectException {
+        try {
+            GXBizScenario restored = GXBizScenario.valueOf(bizId, useCase, scenario);
+            if (!restored.uniqueIdentity.equals(uniqueIdentity)
+                    || !restored.identityWithDefaultScenario.equals(identityWithDefaultScenario)
+                    || !restored.identityWithDefaultUseCase.equals(identityWithDefaultUseCase)) {
+                throw new InvalidObjectException("Biz scenario derived identities do not match segments");
+            }
+            return restored;
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            throw new InvalidObjectException("Invalid biz scenario: "
+                    + asciiSafe(String.valueOf(invalid.getMessage())));
+        }
+    }
+
     public static GXBizScenario valueOf(String bizId, String useCase, String scenario) {
         return new GXBizScenario(bizId, useCase, scenario);
     }
@@ -55,6 +76,7 @@ public final class GXBizScenario implements Serializable {
      *
      * @param uniqueIdentity three dot separated segments: bizId.useCase.scenario
      * @return equivalent scenario instance
+     * @throws NullPointerException when {@code uniqueIdentity} is {@code null}
      * @throws IllegalArgumentException when the identity is not exactly three non-blank segments
      */
     @NullMarked
@@ -72,8 +94,9 @@ public final class GXBizScenario implements Serializable {
      * <p>
      * Coordinate construction calls this instead of {@link #fromUniqueIdentity(String)}: a coordinate
      * only needs the validation, so building a scenario would allocate three derived identities on a
-     * path executed once per lookup. Both entry points share {@code validateSegments}, therefore the
-     * failure messages are identical.
+     * path executed once per lookup. Both entry points share {@code validateSegments}, therefore
+     * format failures for non-empty identities have identical messages; a null or whole blank
+     * identity is rejected by each entry point's own precondition.
      *
      * @param uniqueIdentity three dot separated segments: bizId.useCase.scenario
      * @throws IllegalArgumentException when the identity is not exactly three non-blank segments
@@ -95,17 +118,33 @@ public final class GXBizScenario implements Serializable {
                 }
             }
             throw new IllegalArgumentException("Biz scenario unique identity must contain 3 segments separated by '.', actual="
-                    + segmentCount + ", value=" + uniqueIdentity);
+                    + segmentCount + ", value=" + asciiSafe(uniqueIdentity));
         }
-        if (firstDot == 0) {
-            throw new IllegalArgumentException("Biz scenario segment[1] cannot be blank, value=" + uniqueIdentity);
+        if (uniqueIdentity.substring(0, firstDot).isBlank()) {
+            throw new IllegalArgumentException("Biz scenario unique identity segment[1] cannot be blank, actual=3, value="
+                    + asciiSafe(uniqueIdentity));
         }
-        if (secondDot == firstDot + 1) {
-            throw new IllegalArgumentException("Biz scenario segment[2] cannot be blank, value=" + uniqueIdentity);
+        if (uniqueIdentity.substring(firstDot + 1, secondDot).isBlank()) {
+            throw new IllegalArgumentException("Biz scenario unique identity segment[2] cannot be blank, actual=3, value="
+                    + asciiSafe(uniqueIdentity));
         }
-        if (secondDot == uniqueIdentity.length() - 1) {
-            throw new IllegalArgumentException("Biz scenario segment[3] cannot be blank, value=" + uniqueIdentity);
+        if (uniqueIdentity.substring(secondDot + 1).isBlank()) {
+            throw new IllegalArgumentException("Biz scenario unique identity segment[3] cannot be blank, actual=3, value="
+                    + asciiSafe(uniqueIdentity));
         }
+    }
+
+    static String asciiSafe(String value) {
+        StringBuilder builder = new StringBuilder(value.length());
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character < 0x20 || character > 0x7E) {
+                builder.append(String.format(Locale.ROOT, "\\u%04x", (int) character));
+            } else {
+                builder.append(character);
+            }
+        }
+        return builder.toString();
     }
 
     private static String requireText(String value, String fieldName) {

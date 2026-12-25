@@ -22,12 +22,12 @@ Leaf-Base-Extension 模块是 Maple-Leaf-Framework 框架的核心组成部分�
 -   **`GXExtensions`**：注解，允许一个扩展点实现类服务于多个业务场景，支持注解的重复声明或笛卡尔积组合。
 -   **`GXBizScenario`**：封装了业务场景的三维坐标（`bizId`, `useCase`, `scenario`），并提供生成唯一标识和默认场景的能力。
 -   **`GXExtensionCoordinate`**：扩展点坐标，由扩展点接口类和业务场景唯一标识组成，作为在扩展仓库中查找扩展点实现的Key。
--   **`GXExtensionRepository`**：扩展点仓库，负责存储所有注册的扩展点实现实例，使用 `ConcurrentHashMap` 保证线程安全。
+-   **`GXExtensionRepository`**：扩展点仓库，负责存储所有注册的扩展点实现实例，写操作经私有锁串行并发布只读快照，读操作无锁且线程安全。
 -   **`GXExtensionRegister`**：扩展点注册器，负责解析扩展点实现类上的注解，并将其注册到 `GXExtensionRepository`。
 -   **`GXExtensionBootstrap`**：扩展点引导程序，在Spring容器初始化完成后，调用 `GXExtensionRegister` 完成所有扩展点的注册。
 -   **`GXExtensionExecutor`**：扩展点执行器，是业务代码调用扩展点的入口，负责根据业务场景从 `GXExtensionRepository` 查找并执行扩展点方法。
 -   **`GXAbstractComponentExecutor`**：`GXExtensionExecutor` 的抽象基类，提供了执行扩展点的模板方法。
--   **`autoconfigure/ExtensionAutoConfiguration`**：Spring Boot自动配置类，负责将上述核心组件注册为Spring Bean。
+-   **`autoconfigure/GXExtensionAutoConfiguration`**：Spring Boot自动配置类，负责将上述核心组件注册为Spring Bean。
 -   **`exception/GXExtensionException`**：模块专属的运行时异常，用于指示扩展点相关的错误。
 
 ## 2. 快速入门
@@ -252,11 +252,11 @@ public @interface GXExtensions {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -330,7 +330,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -497,13 +499,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -530,26 +532,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -871,7 +870,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -1118,7 +1119,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -1174,11 +1175,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -1252,7 +1253,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -1419,13 +1422,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -1452,26 +1455,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -1960,13 +1960,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -1993,26 +1993,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -2337,11 +2334,11 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -2415,7 +2412,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -2582,13 +2581,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -2615,26 +2614,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -2956,7 +2952,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -3203,7 +3201,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -3259,11 +3257,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -3337,7 +3335,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -3504,13 +3504,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -3537,26 +3537,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -4045,13 +4042,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -4078,26 +4075,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -4501,11 +4495,11 @@ GXBizScenario scenario4 = GXBizScenario.newDefault();
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -4579,7 +4573,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -4746,13 +4742,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -4779,26 +4775,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -5120,7 +5113,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -5367,7 +5362,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -5423,11 +5418,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -5501,7 +5496,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -5668,13 +5665,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -5701,26 +5698,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -6209,13 +6203,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -6242,26 +6236,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -6583,11 +6574,11 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -6661,7 +6652,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -6828,13 +6821,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -6861,26 +6854,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -7202,7 +7192,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -7449,7 +7441,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -7505,11 +7497,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -7583,7 +7575,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -7750,13 +7744,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -7783,26 +7777,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -8291,13 +8282,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -8324,26 +8315,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -8657,11 +8645,11 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 ### 3.6 `GXExtensionRepository`
 
-`cn.maple.extension.GXExtensionRepository` 是扩展点实例的中央存储仓库。它内部使用 `java.util.concurrent.ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint>` 来存储已注册的扩展点实现，确保了线程安全的并发访问。
+`cn.maple.extension.GXExtensionRepository` 是扩展点实例的中央存储仓库。它内部使用私有写锁与 volatile 只读快照 Map 来管理已注册的扩展点实现，写操作原子发布新快照，读操作无锁且线程安全。
 
--   **注册**：`registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)` 方法用于将一个扩展点实现与一个扩展坐标关联起来并存入仓库。如果坐标已存在，则会覆盖旧的实现。
+-   **注册**：`registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)` 方法用于将一个扩展点实现与一个扩展坐标关联起来并存入仓库。如果坐标已存在，则抛出 `IllegalStateException` 且不覆盖旧实现；带接口类型的坐标还会校验实现类型。
 -   **查找**：`findExtension(GXExtensionCoordinate coordinate)` 方法根据坐标查找扩展点实现，返回 `Optional<GXExtensionPoint>`。
--   `getExtensionRepo()`: 返回底层的 `Map` 引用，但不推荐直接操作此Map。
+-   `getExtensionRepo()`: 返回只读快照，后续仓库变更不会反映到已返回的快照中。
 
 ### 3.7 `GXExtensionRegister`
 
@@ -8669,19 +8657,18 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 -   **`doRegistration(GXExtensionPoint extensionObject)`**：处理单个 `@GXExtension` 注解的注册。
 -   **`doRegistrationExtensions(GXExtensionPoint extensionObject)`**：处理 `@GXExtensions` 注解的注册，包括解析 `value()` 中的多个 `@GXExtension` 和处理 `bizId`, `useCase`, `scenario` 数组的笛卡尔积。
--   **AOP处理**：在注册前，会检查 `extensionObject` 是否为AOP代理对象（使用 `AopUtils.isAopProxy` 和 `ClassUtils.getUserClass`），如果是，则获取其原始目标类来读取注解信息，确保AOP不影响扩展点机制。
+-   **AOP处理**：在注册前，会检查 `extensionObject` 是否为AOP代理对象（使用 `AopUtils.isAopProxy` 和 `AopUtils.getTargetClass`），如果是，则获取其目标类来读取注解信息，确保AOP不影响扩展点机制。
 -   **扩展点接口推断**：`calculateExtensionPoint(Class<?> targetClz)` 方法会检查实现类所实现的所有接口，找到其中简单名称包含 `EXTENSION_EXT_PT_NAMING` ("ExtPoint") 的接口作为扩展点接口。这是框架约定的一部分。
--   **重复注册处理**：如果尝试注册一个已存在的 `GXExtensionCoordinate`，会打印警告日志，但不会抛出异常，新的实现会覆盖旧的。
+-   **重复注册处理**：如果尝试注册一个已存在的 `GXExtensionCoordinate`，抛出 `GXExtensionException`（错误码 500），信息包含冲突坐标、已有实现类名与冲突实现类名，不覆盖旧实现。
 
 ### 3.8 `GXExtensionBootstrap`
 
-`cn.maple.extension.register.GXExtensionBootstrap` 是一个Spring组件 (`@Component`)，它利用 `@PostConstruct` 注解，在Spring容器完成Bean的初始化之后，自动执行扩展点的扫描和注册流程。
+`cn.maple.extension.register.GXExtensionBootstrap` 是一个Spring组件 (`@Component`)，实现 `SmartInitializingSingleton`，在全部单例初始化完成之后调用 `init()`，扫描并注册扩展点。
 
 -   **`init()` 方法**：
-    1.  通过 `GXSpringContextUtils.getApplicationContext()` 获取Spring应用上下文。
-    2.  获取所有被 `@GXExtension` 注解的Bean，并调用 `extensionRegister.doRegistration()` 进行注册。
-    3.  获取所有被 `@GXExtensions` 注解的Bean，并调用 `extensionRegister.doRegistrationExtensions()` 进行注册。
-    4.  确保被注解的Bean都实现了 `GXExtensionPoint` 接口，否则抛出 `IllegalStateException`。
+    1.  从注入的 `ApplicationContext` 获取被 `@GXExtension` 与 `@GXExtensions` 标注的Bean名称并合并去重、按名称排序。
+    2.  逐个获取Bean实例；实现 `GXExtensionPoint` 的对象调用 `extensionRegister.doRegistration(...)` 注册。
+    3.  未实现 `GXExtensionPoint` 的Bean抛出 `GXExtensionException`（错误码 500），信息包含 Bean 名称、实现类名与候选接口说明。
 
 ### 3.9 `GXAbstractComponentExecutor` 和 `GXExtensionExecutor`
 
@@ -8692,15 +8679,17 @@ public class WechatPaymentExt implements PaymentExtPoint {
         1.  **精确匹配**：尝试使用 `bizScenario.getUniqueIdentity()` (如 `biz.useCase.scenario`) 查找。
         2.  **默认场景**：如果未找到，尝试使用 `bizScenario.getIdentityWithDefaultScenario()` (如 `biz.useCase.#defaultScenario#`) 查找。
         3.  **默认用例和默认场景**：如果仍未找到，尝试使用 `bizScenario.getIdentityWithDefaultUseCase()` (如 `biz.#defaultUseCase#.#defaultScenario#`) 查找。
-        4.  **未找到**：如果所有尝试都失败，则抛出 `GXExtensionException`。
+        4.  **全局默认**：如果仍未找到，尝试使用全局默认标识 `#defaultBizId#.#defaultUseCase#.#defaultScenario#` 查找。
+        5.  **未找到**：如果所有尝试都失败，则抛出 `GXExtensionException`（404）。请求场景本身含默认占位符时，相同候选标识会跳过重复查找。
+    -   类型入口会对返回实现做 `targetClz.isInstance` 校验，不匹配时抛出 `GXExtensionException`（500）。
     -   它依赖 `GXExtensionRepository` 来实际获取扩展点实例。
 
-### 3.10 `autoconfigure/ExtensionAutoConfiguration`
+### 3.10 `autoconfigure/GXExtensionAutoConfiguration`
 
-`cn.maple.extension.autoconfigure.GXExtensionAutoConfiguration` 是一个Spring Boot的自动配置类 (`@Configuration`)。它负责将 `leaf-base-extension` 模块的核心组件（如 `GXExtensionBootstrap`, `GXExtensionRepository`, `GXExtensionExecutor`, `GXExtensionRegister`）自动注册为Spring容器中的Bean。
+`cn.maple.extension.autoconfigure.GXExtensionAutoConfiguration` 是一个Spring Boot自动配置类 (`@AutoConfiguration`)。它负责将 `leaf-base-extension` 模块的核心组件（如 `GXExtensionBootstrap`, `GXExtensionRepository`, `GXExtensionExecutor`, `GXExtensionRegister`）自动注册为Spring容器中的Bean。
 
 -   使用了 `@ConditionalOnMissingBean` 注解，这意味着如果用户在自己的配置中定义了同类型的Bean，则自动配置会跳过，允许用户自定义覆盖这些核心组件的实现。
--   `GXExtensionBootstrap` Bean定义中使用了 `initMethod = "init"`，确保在Bean实例化并注入依赖后，其 `init()` 方法被调用，从而启动扩展点注册流程。
+-   自动配置仅声明四个 Bean；`GXExtensionBootstrap` 通过实现 `SmartInitializingSingleton` 在单例初始化完成后触发注册，不依赖 `@PostConstruct` 或 `initMethod`。
 
 ### 3.11 `exception/GXExtensionException`
 
@@ -8719,21 +8708,21 @@ public class WechatPaymentExt implements PaymentExtPoint {
     *   实现类本身可以是Spring Bean，可以享受Spring的依赖注入等特性。
 
 3.  **注册阶段（应用启动时）**：
-    *   Spring Boot应用启动，`ExtensionAutoConfiguration` 自动配置类被加载。
+    *   Spring Boot应用启动，`GXExtensionAutoConfiguration` 自动配置类被加载。
     *   核心组件 (`GXExtensionRepository`, `GXExtensionRegister`, `GXExtensionExecutor`, `GXExtensionBootstrap`) 被创建并注册为Spring Bean。
-    *   `GXExtensionBootstrap` 的 `init()` 方法（通过 `@PostConstruct` 或 `initMethod`）被调用。
+    *   `GXExtensionBootstrap` 在 `SmartInitializingSingleton.afterSingletonsInstantiated` 阶段调用 `init()`。
     *   `GXExtensionBootstrap` 从Spring上下文中获取所有被 `@GXExtension` 和 `@GXExtensions` 注解的Bean。
     *   对于每个找到的扩展点实现Bean：
         *   `GXExtensionRegister` 解析其注解，确定扩展点接口和业务场景坐标。
-        *   如果实现类是AOP代理对象，则获取其原始类以读取注解。
+        *   如果实现类是AOP代理对象，则获取其目标类以读取注解。
         *   根据扩展点接口名（需包含 "ExtPoint"）和业务场景生成 `GXExtensionCoordinate`。
-        *   将 `GXExtensionCoordinate` 和扩展点实现实例存入 `GXExtensionRepository` 的 `ConcurrentHashMap` 中。
+        *   在仓库锁内完成预检后，将 `GXExtensionCoordinate` 和扩展点实现实例存入 `GXExtensionRepository`。
 
 4.  **执行阶段（应用运行时）**：
     *   业务代码需要执行某个扩展点逻辑时，首先注入 `GXExtensionExecutor`。
     *   业务代码根据当前上下文创建 `GXBizScenario` 对象。
     *   调用 `GXExtensionExecutor` 的 `execute` 或 `executeVoid` 方法，传入扩展点接口的 `Class` 对象、`GXBizScenario` 对象以及一个Lambda表达式（定义了如何调用扩展点方法）。
-    *   `GXExtensionExecutor` 根据传入的 `Class` 和 `GXBizScenario`，按照降级策略（精确场景 -> 默认场景 -> 默认用例的默认场景）构造 `GXExtensionCoordinate`。
+    *   `GXExtensionExecutor` 根据传入的 `Class` 和 `GXBizScenario`，按照降级策略（精确场景 -> 默认场景 -> 默认用例的默认场景 -> 全局默认）构造 `GXExtensionCoordinate`。
     *   使用 `GXExtensionCoordinate` 从 `GXExtensionRepository` 中查找对应的扩展点实现实例。
     *   如果找到实现，则执行传入的Lambda表达式，将查找到的扩展点实例作为参数传入。
     *   如果未找到任何匹配的实现（包括降级查找），则抛出 `GXExtensionException`。
@@ -8744,8 +8733,8 @@ graph LR
     B -- 注解 --> C{@GXExtension / @GXExtensions};
     
     subgraph 应用启动时 (Spring初始化)
-        D[ExtensionAutoConfiguration] --> E{GXExtensionBootstrap (Bean)};
-        E -- @PostConstruct --> F[init()方法];
+        D[GXExtensionAutoConfiguration] --> E{GXExtensionBootstrap (Bean)};
+        E -- afterSingletonsInstantiated --> F[init()方法];
         F -- 获取Spring上下文 --> G[扫描带注解的Bean];
         G --> H{GXExtensionRegister (Bean)};
         H -- 解析注解/处理AOP --> I[生成 GXExtensionCoordinate];
@@ -8811,11 +8800,11 @@ public class DefaultTradeExtImpl implements SomeOtherExtPoint { /* ... */ }
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -8889,7 +8878,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -9056,13 +9047,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -9089,26 +9080,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -9430,7 +9418,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -9677,7 +9667,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -9733,11 +9723,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -9811,7 +9801,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -9978,13 +9970,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -10011,26 +10003,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -10519,13 +10508,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -10552,26 +10541,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -10879,7 +10865,7 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 ### 5.3 AOP支持
 
-`leaf-base-extension` 框架能够正确处理被Spring AOP代理的扩展点实现类。在注册阶段，`GXExtensionRegister` 会使用 `org.springframework.aop.support.AopUtils.isAopProxy()` 和 `org.springframework.util.ClassUtils.getUserClass()` 来检测Bean是否为AOP代理。如果是，它会获取原始的目标类（User Class），并从原始类上读取 `@GXExtension` 或 `@GXExtensions` 注解信息。这确保了即使扩展点实现被AOP增强（例如事务管理、日志记录等），其扩展点元数据也能被正确识别和注册。
+`leaf-base-extension` 框架能够正确处理被Spring AOP代理的扩展点实现类。在注册阶段，`GXExtensionRegister` 会使用 `org.springframework.aop.support.AopUtils.isAopProxy()` 和 `org.springframework.aop.support.AopUtils.getTargetClass()` 来检测Bean是否为AOP代理。如果是，它会获取原始的目标类（Target Class），并从目标类上读取 `@GXExtension` 或 `@GXExtensions` 注解信息。这确保了即使扩展点实现被AOP增强（例如事务管理、日志记录等），其扩展点元数据也能被正确识别和注册。
 
 ### 5.4 异常处理
 
@@ -11136,7 +11122,7 @@ public class ExtensionTest {
 ### 7.4 性能优化
 
 -   **避免在扩展点方法中执行长时间阻塞操作**：如果扩展点逻辑涉及IO密集型或CPU密集型操作，考虑将其设计为异步执行，或优化其内部实现。
--   **合理设计业务场景**：避免不必要的场景细分，这可能导致扩展点数量过多，增加查找开销（尽管 `ConcurrentHashMap` 查找效率高，但过多的Key依然有影响）。
+-   **合理设计业务场景**：避免不必要的场景细分，这可能导致扩展点数量过多，增加查找开销（尽管快照 Map 查找效率高，但过多的Key依然有影响）。
 -   **利用默认实现**：对于通用逻辑，使用默认实现可以减少具体场景实现类的数量。
 -   **缓存**：如果扩展点方法的计算结果可以被缓存，并且适用于特定场景，可以在扩展点实现内部或外部增加缓存逻辑。
 
@@ -11171,11 +11157,11 @@ public class ExtensionTest {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -11249,7 +11235,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -11416,13 +11404,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -11449,26 +11437,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -11790,7 +11775,9 @@ public class WechatPaymentExt implements PaymentExtPoint {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -12037,7 +12024,7 @@ public class MonthlyReportExt implements ReportingExtPoint {
 **核心作用**：
 
 *   **唯一标识扩展点实现**：通过组合扩展点接口的类名和业务场景的唯一标识，`GXExtensionCoordinate` 为每一个具体的扩展点实现提供了一个全局唯一的键。
-*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 `ConcurrentHashMap` 的键，来存储和检索对应的扩展点实现实例。
+*   **作为仓库的Key**：在 `GXExtensionRepository` 中，`GXExtensionCoordinate` 对象被用作 volatile 快照 Map 的键，来存储和检索对应的扩展点实现实例。
 *   **解耦扩展点调用**：调用方通过构建 `GXExtensionCoordinate` 来指定希望执行的扩展点和业务场景，而无需直接依赖具体的实现类。
 
 **核心属性**：
@@ -12093,11 +12080,11 @@ public class MonthlyReportExt implements ReportingExtPoint {
 
 -   **中央存储**：集中管理所有的扩展点实现实例。
 -   **快速查找**：通过 `GXExtensionCoordinate` 高效定位扩展点实现。
--   **线程安全**：内部使用 `java.util.concurrent.ConcurrentHashMap` 来存储扩展点，保证了在多线程环境下的并发安全访问和修改。
+-   **线程安全**：写操作在私有锁内串行执行并发布新的快照；读操作基于 volatile 快照无锁访问，不会观察到半批注册状态。
 
 **核心API**：
 
--   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>`，这是实际存储扩展点实现的内部 `ConcurrentHashMap` 的只读视图（虽然返回的是原始Map引用，但其本身是线程安全的）。通常不直接操作此Map，而是通过其他方法间接访问。
+-   **`getExtensionRepo()`**: 返回一个 `Map<GXExtensionCoordinate, GXExtensionPoint>` 只读副本，用于读取当前注册快照；后续注册不会修改已返回的副本，调用方也无法修改内部状态。通常不直接操作此Map，而是通过其他方法间接访问。
 
 -   **`findExtension(GXExtensionCoordinate coordinate)`**: 根据给定的 `GXExtensionCoordinate` 查找对应的扩展点实现。如果找到，则返回一个包含该实现的 `Optional<GXExtensionPoint>`；如果未找到，则返回 `Optional.empty()`。这是获取扩展点实现的主要方式。
     ```java
@@ -12171,7 +12158,9 @@ public class OrderService {
 
 3.  **默认用例和默认场景匹配**：如果上述两种方式均未找到，则尝试使用带有默认用例和默认场景的标识（`bizId.#defaultUseCase#.#defaultScenario#`）进行查找。例如，如果 `order.payment.#defaultScenario#` 仍未找到，则尝试查找 `order.#defaultUseCase#.#defaultScenario#`。
 
-4.  **查找失败**：如果所有尝试都失败，即在上述三个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
+4.  **全局默认匹配**：如果上述三种方式均未找到，则尝试使用全局默认标识（`#defaultBizId#.#defaultUseCase#.#defaultScenario#`）进行查找。
+
+5.  **查找失败**：如果所有尝试都失败，即在上述四个层级都找不到对应的扩展点实现，则会抛出 `GXExtensionException` 异常，提示找不到扩展点。
 
 这种降级策略允许开发者为通用场景提供默认的扩展点实现，同时为特定场景提供定制化的实现。
 
@@ -12338,13 +12327,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -12371,26 +12360,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 
@@ -12879,13 +12865,13 @@ public class ProductInventoryUpdateExt implements ProductUpdateExtPoint, Invento
 
 **主要方法：**
 
-*   `getExtensionRepo()`: 获取扩展点缓存对象。内部使用 `ConcurrentHashMap` 存储扩展点实现，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
+*   `getExtensionRepo()`: 获取当前扩展点注册快照的只读副本，key 为 `GXExtensionCoordinate`，value 为扩展点实现实例。
 *   `findExtension(GXExtensionCoordinate coordinate)`: 根据扩展坐标查找扩展点实现。如果找不到对应的实现，则返回空的 `Optional`。
 *   `registerExtension(GXExtensionCoordinate coordinate, GXExtensionPoint extension)`: 注册扩展点实现。如果已经存在相同扩展坐标的实现，则会覆盖原有的实现。
 
 **线程安全性：**
 
-`GXExtensionRepository` 使用 `ConcurrentHashMap` 存储扩展点实现，因此是线程安全的。所有的读写操作都是原子的，可以安全地在多线程环境下使用。
+`GXExtensionRepository` 使用私有写锁与 volatile 快照发布存储扩展点实现：写操作在锁内构建并一次性发布新快照，读操作无锁读取当前快照，可以安全地在多线程环境下使用。
 
 **使用示例：**
 
@@ -12912,26 +12898,23 @@ extension.pay(order);
 #### 核心职责
 
 1.  **扩展点扫描与识别**：
-    *   `GXExtensionRegister` 实现了 Spring 的 `ApplicationListener<ContextRefreshedEvent>` 接口，在Spring容器刷新完成后触发。
-    *   它会遍历Spring容器中所有的Bean，查找带有 `@GXExtension` 或 `@GXExtensions` 注解的类。
+    *   扫描入口由 `GXExtensionBootstrap` 在全部单例初始化完成后触发，调用 `GXExtensionRegister.doRegistration(...)` 完成注册。
+    *   注册器会解析实现类上的 `@GXExtension` 与 `@GXExtensions` 声明，包括重复注解、显式 `value()` 列表与笛卡尔积属性。
 2.  **处理AOP代理**：
-    *   在注册过程中，`GXExtensionRegister` 能够智能处理AOP代理。如果一个Bean是AOP代理对象，它会尝试获取原始目标对象，以确保能正确读取到类上定义的注解信息。
+    *   在注册过程中，`GXExtensionRegister` 能够处理AOP代理。如果一个Bean是AOP代理对象，它会通过 `AopUtils.getTargetClass` 获取原始目标类，以确保能正确读取到类上定义的注解信息。
 3.  **注册到GXExtensionRepository**：
     *   对于每一个识别出的扩展点实现，`GXExtensionRegister` 会构造相应的 `GXExtensionCoordinate`。
-    *   然后调用 `GXExtensionRepository` 的 `registerExtension` 方法，将扩展点实例及其坐标注册到仓库中。
+    *   调用 `GXExtensionRepository.registerExtensions` 原子批量注册全部坐标：仓库在私有锁内校验后一次发布新快照，不暴露半批状态。
     *   如果扩展点使用了 `@GXExtensions` 注解（用于支持业务场景的笛卡尔积组合），`GXExtensionRegister` 会为每种组合都生成一个 `GXExtensionCoordinate` 并进行注册。
 
 #### 关键方法
 
-*   `onApplicationEvent(ContextRefreshedEvent event)`: Spring容器刷新事件的监听方法，是扩展点注册流程的入口。
-*   `doRegistration(Object bean, Class<?> targetClass)`: 处理单个 `@GXExtension` 注解的注册逻辑。
-*   `doRegistrationExtensions(Object bean, Class<?> targetClass)`: 处理 `@GXExtensions` 注解的注册逻辑，支持业务场景的笛卡尔积。
-*   `buildCoordinates(GXExtension extension, Class<?> extensionPointClass)`: 根据 `@GXExtension` 注解信息构建 `GXExtensionCoordinate`。
-*   `buildCoordinatesForExtensions(GXExtensions extensions, Class<?> extensionPointClass)`: 根据 `@GXExtensions` 注解信息构建多个 `GXExtensionCoordinate`。
+*   `doRegistration(GXExtensionPoint extensionObject)`: 注册一个 `@GXExtension` / `@GXExtensions` 实现对象。
+*   `doRegistrationExtensions(GXExtensionPoint extensionObject)`: 与 `doRegistration` 共用同一注册流程，包含显式 `value()` 与笛卡尔积解析。
 
 #### 线程安全性
 
-`GXExtensionRegister` 本身的注册过程通常在Spring容器启动的单线程环境中执行，因此其自身的并发问题较少。其主要依赖的 `GXExtensionRepository` 是线程安全的（通过 `ConcurrentHashMap` 实现），保证了并发读写扩展点仓库的安全性。
+`GXExtensionRegister` 解析坐标后调用 `GXExtensionRepository.registerExtensions`；仓库以私有锁串行化写入并发布新的只读快照，读方法无锁。注册器不持有仓库实例监视器。
 
 #### 使用示例
 

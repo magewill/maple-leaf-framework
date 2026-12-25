@@ -3,6 +3,7 @@ package cn.maple.extension;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
 
+import java.io.InvalidObjectException;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.Objects;
@@ -50,6 +51,28 @@ public class GXExtensionCoordinate implements Serializable {
         this.extensionPointClass = null;
         this.bizScenario = null;
         this.hashCode = calculateHashCode(this.extensionPointName, this.bizScenarioUniqueIdentity);
+    }
+
+    @Serial
+    private Object readResolve() throws InvalidObjectException {
+        try {
+            if ((extensionPointClass == null) != (bizScenario == null)) {
+                throw new InvalidObjectException(
+                        "Extension coordinate type and scenario fields must both be present or both be null");
+            }
+            GXExtensionCoordinate restored = extensionPointClass != null
+                    ? new GXExtensionCoordinate(extensionPointClass, bizScenario)
+                    : new GXExtensionCoordinate(extensionPointName, bizScenarioUniqueIdentity);
+            if (!restored.extensionPointName.equals(extensionPointName)
+                    || !restored.bizScenarioUniqueIdentity.equals(bizScenarioUniqueIdentity)) {
+                throw new InvalidObjectException(
+                        "Extension coordinate fields do not match reconstructed coordinate");
+            }
+            return restored;
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            throw new InvalidObjectException("Invalid extension coordinate: "
+                    + GXBizScenario.asciiSafe(String.valueOf(invalid.getMessage())));
+        }
     }
 
     public static GXExtensionCoordinate valueOf(Class<?> extPtClass, GXBizScenario bizScenario) {

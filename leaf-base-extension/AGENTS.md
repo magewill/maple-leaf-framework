@@ -6,7 +6,7 @@
 
 - 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
 - 装配方式：`AutoConfiguration.imports` 自动装配，下游引入依赖即生效。
-- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包（`cn.maple.extension`、`cn.maple.extension.autoconfigure`、`cn.maple.extension.exception`、`cn.maple.extension.register`）保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
 
 ## 1. 模块定位
 
@@ -17,7 +17,7 @@
 3. 扩展仓储：`GXExtensionRepository`，负责扩展实现的注册与查询。
 4. 扩展注册：`GXExtensionRegister`，负责从注解与接口信息中解析扩展并注册到仓储。
 5. 扩展执行：`GXExtensionExecutor`，按完整场景、默认场景、默认用例、全局默认的顺序进行兜底查找并执行。
-6. Spring Boot 自动装配：`ExtensionAutoConfiguration`、`GXExtensionBootstrap`。
+6. Spring Boot 自动装配：`GXExtensionAutoConfiguration`、`GXExtensionBootstrap`。
 
 本模块不承载具体业务规则，也不建议引入与扩展点机制无关的抽象层。
 

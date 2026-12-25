@@ -49,18 +49,11 @@ public class GXExtensionRegister {
         Class<?> extensionClz = getExtensionClass(extensionObject);
         List<GXBizScenario> bizScenarios = resolveBizScenarios(extensionClz);
         String extensionPointName = calculateExtensionPoint(extensionClz);
-
+        List<GXExtensionCoordinate> coordinates = new ArrayList<>(bizScenarios.size());
         for (GXBizScenario bizScenario : bizScenarios) {
-            GXExtensionCoordinate extensionCoordinate =
-                    GXExtensionCoordinate.valueOf(extensionPointName, bizScenario.getUniqueIdentity());
-            extensionRepository.registerExtensionIfAbsent(extensionCoordinate, extensionObject)
-                    .ifPresent(registeredExtension -> {
-                        throw new GXExtensionException("Duplicate extension registration for " + extensionCoordinate
-                                + ", existing=" + registeredExtension.getClass().getName()
-                                + ", duplicate=" + extensionObject.getClass().getName(),
-                                HttpStatus.HTTP_INTERNAL_ERROR);
-                    });
+            coordinates.add(GXExtensionCoordinate.valueOf(extensionPointName, bizScenario.getUniqueIdentity()));
         }
+        extensionRepository.registerExtensions(coordinates, extensionObject);
     }
 
     /**
@@ -72,7 +65,7 @@ public class GXExtensionRegister {
      *
      * @param extensionClz implementation class, never {@code null}
      * @return declared coordinates in declaration order
-     * @throws GXExtensionException when no coordinate can be resolved
+     * @throws GXExtensionException when the declaration is invalid or no coordinate can be resolved
      */
     @NullMarked
     protected List<GXBizScenario> resolveBizScenarios(Class<?> extensionClz) {
@@ -98,14 +91,16 @@ public class GXExtensionRegister {
                 }
             }
         } catch (IllegalArgumentException invalidAttribute) {
-            throw new GXExtensionException("Invalid extension coordinate declaration for " + extensionClz.getName()
+            throw new GXExtensionException("Invalid extension coordinate declaration for "
+                    + asciiSafe(extensionClz.getName())
                     + ", declaration=" + describeDeclaration(extensionClz, container)
                     + ", detail=" + asciiSafe(String.valueOf(invalidAttribute.getMessage())),
                     HttpStatus.HTTP_INTERNAL_ERROR, invalidAttribute);
         }
 
         if (bizScenarios.isEmpty()) {
-            throw new GXExtensionException("No extension coordinate resolved for " + extensionClz.getName()
+            throw new GXExtensionException("No extension coordinate resolved for "
+                    + asciiSafe(extensionClz.getName())
                     + ", declaration=" + describeDeclaration(extensionClz, container), HttpStatus.HTTP_INTERNAL_ERROR);
         }
         return bizScenarios;
@@ -131,7 +126,7 @@ public class GXExtensionRegister {
      * @param value declared attribute value, never {@code null}
      * @return ASCII only representation
      */
-    private String asciiSafe(String value) {
+    static String asciiSafe(String value) {
         StringBuilder builder = new StringBuilder(value.length());
         for (int index = 0; index < value.length(); index++) {
             char character = value.charAt(index);
@@ -156,7 +151,8 @@ public class GXExtensionRegister {
 
         Class<?>[] interfaces = ClassUtils.getAllInterfacesForClass(targetClz);
         if (interfaces.length == 0) {
-            throw new GXExtensionException("Please assign a extension point interface for " + targetClz,
+            throw new GXExtensionException("Please assign a extension point interface for "
+                    + asciiSafe(targetClz.getName()) + ", candidates=[]",
                     HttpStatus.HTTP_INTERNAL_ERROR);
         }
         List<Class<?>> extensionPointInterfaces = Arrays.stream(interfaces)
@@ -168,10 +164,12 @@ public class GXExtensionRegister {
             return extensionPointInterfaces.getFirst().getName();
         }
         if (extensionPointInterfaces.size() > 1) {
-            throw new GXExtensionException("Only one extension point interface is allowed for " + targetClz
-                    + ", found " + extensionPointInterfaces, HttpStatus.HTTP_INTERNAL_ERROR);
+            throw new GXExtensionException("Only one extension point interface is allowed for "
+                    + asciiSafe(targetClz.getName()) + ", found " + asciiSafe(extensionPointInterfaces.toString()),
+                    HttpStatus.HTTP_INTERNAL_ERROR);
         }
-        throw new GXExtensionException("Your name of ExtensionPoint for " + targetClz
-                + " is not valid, must contain '" + EXTENSION_EXT_PT_NAMING + "'", HttpStatus.HTTP_INTERNAL_ERROR);
+        throw new GXExtensionException("Your name of ExtensionPoint for " + asciiSafe(targetClz.getName())
+                + " is not valid, must contain '" + EXTENSION_EXT_PT_NAMING + "', candidates="
+                + asciiSafe(Arrays.toString(interfaces)), HttpStatus.HTTP_INTERNAL_ERROR);
     }
 }
