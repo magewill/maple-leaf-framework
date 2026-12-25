@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -137,7 +136,7 @@ public class GXRetryConfig {
 
     public RetryTemplate createCustomRetryTemplate(GXRetryOptions options) {
         Map<Class<? extends Throwable>, Boolean> exceptionMap =
-                MapUtil.isNotEmpty(options.retryExceptions()) ? copyRetryExceptionMap(options.retryExceptions()) : createDefaultRetryExceptionMap();
+                MapUtil.isNotEmpty(options.retryExceptions()) ? options.retryExceptions() : createDefaultRetryExceptionMap();
         RetryPolicy retryPolicy = createRetryPolicy(options, exceptionMap);
         RetryTemplate retryTemplate = new RetryTemplate(retryPolicy);
         retryTemplate.setRetryListener(retryListener);
@@ -151,21 +150,6 @@ public class GXRetryConfig {
         retryExceptions.put(TimeoutException.class, true);
         retryExceptions.put(SocketTimeoutException.class, true);
         return retryExceptions;
-    }
-
-    private Map<Class<? extends Throwable>, Boolean> copyRetryExceptionMap(
-            Map<Class<? extends Throwable>, Boolean> retryExceptions) {
-        Map<Class<? extends Throwable>, Boolean> exceptionMap = new LinkedHashMap<>();
-        retryExceptions.forEach((exceptionType, retryable) -> {
-            if (exceptionType == null) {
-                throw new IllegalArgumentException("retry exception type must not be null");
-            }
-            if (retryable == null) {
-                throw new IllegalArgumentException("retry exception mapping must not be null");
-            }
-            exceptionMap.put(exceptionType, retryable);
-        });
-        return exceptionMap;
     }
 
     private RetryPolicy createRetryPolicy(

@@ -8,17 +8,17 @@ import org.springframework.core.retry.RetryState;
 import org.springframework.core.retry.Retryable;
 import org.springframework.stereotype.Component;
 
-import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
  * Retry listener based on Spring Framework 7 core retry support.
  *
  * <p>Log level is controlled by the system property {@code maple.framework.retry.log.level}
- * (threshold semantics: {@code OFF < ERROR < WARN < INFO < DEBUG}, default {@code INFO}) and read on
- * every event, so it can be changed at runtime. {@code maple.framework.retry.log.verbose=true}
- * additionally writes failure stacks at DEBUG level. These are system properties only; they cannot be
- * set through {@code application.yml}.
+ * (threshold semantics: {@code OFF < ERROR < WARN < INFO < DEBUG}, {@code TRACE} is treated as
+ * {@code DEBUG}, default {@code INFO}) and read on every event, so it can be changed at runtime.
+ * {@code maple.framework.retry.log.verbose=true} adds {@code exceptionCount} to failure WARN logs
+ * and enables failure/termination stack logs at DEBUG level. These are system properties only; they
+ * cannot be set through {@code application.yml}.
  */
 @Slf4j
 @Component
@@ -63,7 +63,7 @@ public class GXRetryListener implements RetryListener {
             }
         }
 
-        if (isLoggable(LEVEL_DEBUG) && log.isDebugEnabled()) {
+        if (isVerbose() && isLoggable(LEVEL_DEBUG) && log.isDebugEnabled()) {
             log.debug("GXRetryListener: retry failure stack. retryable: {}, retryCount: {}",
                     getRetryableTypeDescription(retryable), retryState.getRetryCount(), throwable);
         }
@@ -98,12 +98,15 @@ public class GXRetryListener implements RetryListener {
                     reason, getRetryableTypeDescription(retryable), exception.getRetryCount(),
                     getThrowableType(cause), getThrowableMessage(cause));
         }
-        if (isLoggable(LEVEL_DEBUG) && log.isDebugEnabled()) {
+        if (isVerbose() && isLoggable(LEVEL_DEBUG) && log.isDebugEnabled()) {
             log.debug("GXRetryListener: retry termination stack. retryable: {}", getRetryableTypeDescription(retryable), exception);
         }
     }
 
     private String getRetryableTypeDescription(Retryable<?> retryable) {
+        if (retryable == null) {
+            return "<null>";
+        }
         String retryableName = retryable.getName();
         if (retryableName != null && !retryableName.isBlank()) {
             return retryableName;
@@ -116,7 +119,11 @@ public class GXRetryListener implements RetryListener {
     }
 
     private String getThrowableMessage(Throwable throwable) {
-        return throwable == null ? "" : Optional.ofNullable(throwable.getMessage()).orElse("");
+        if (throwable == null) {
+            return "";
+        }
+        String message = throwable.getMessage();
+        return message == null ? "" : message;
     }
 
     private boolean isLoggable(int messageLevel) {

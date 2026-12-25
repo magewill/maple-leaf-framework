@@ -7,6 +7,7 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryState;
@@ -18,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GXRetryListenerTest {
@@ -26,10 +28,30 @@ class GXRetryListenerTest {
 
     private static final String VERBOSE_PROPERTY = "maple.framework.retry.log.verbose";
 
-    @AfterEach
-    void clearProperties() {
+    private String initialLogLevel;
+
+    private String initialVerbose;
+
+    @BeforeEach
+    void setUpProperties() {
+        initialLogLevel = System.getProperty(LOG_LEVEL_PROPERTY);
+        initialVerbose = System.getProperty(VERBOSE_PROPERTY);
         System.clearProperty(LOG_LEVEL_PROPERTY);
         System.clearProperty(VERBOSE_PROPERTY);
+    }
+
+    @AfterEach
+    void clearProperties() {
+        restoreProperty(LOG_LEVEL_PROPERTY, initialLogLevel);
+        restoreProperty(VERBOSE_PROPERTY, initialVerbose);
+    }
+
+    private void restoreProperty(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
+        }
     }
 
     @Test
@@ -49,6 +71,15 @@ class GXRetryListenerTest {
         method.setAccessible(true);
 
         assertEquals("NamedRetryable", method.invoke(listener, new NamedRetryable("  ")));
+    }
+
+    @Test
+    void nullRetryableIsLoggedAsNullLiteral() {
+        List<String> messages = captureLogs(Level.INFO, () ->
+                new GXRetryListener().onRetrySuccess(null, null, "ok"));
+
+        assertEquals(1, messages.size(), messages.toString());
+        assertTrue(messages.get(0).contains("retryable: <null>"), messages.get(0));
     }
 
     @Test
@@ -195,6 +226,56 @@ class GXRetryListenerTest {
         assertEquals(2, messages.size(), messages.toString());
         assertTrue(messages.get(0).contains("retryable execution failed"), messages.get(0));
         assertTrue(messages.get(1).contains("retry failure stack"), messages.get(1));
+    }
+
+    @Test
+    void debugLevelWithoutVerboseDoesNotAddFailureStackEvent() {
+        System.setProperty(LOG_LEVEL_PROPERTY, "DEBUG");
+        System.setProperty(VERBOSE_PROPERTY, "false");
+
+        List<String> messages = captureLogs(Level.DEBUG, () ->
+                new GXRetryListener().onRetryableExecution(null, new NamedRetryable("retryable"), failingRetryState()));
+
+        assertEquals(1, messages.size(), messages.toString());
+        assertTrue(messages.get(0).contains("retryable execution failed"), messages.get(0));
+        assertFalse(messages.stream().anyMatch(message -> message.contains("retry failure stack")), messages.toString());
+    }
+
+    @Test
+    void verboseWithoutDebugLevelDoesNotAddFailureOrTerminationStacks() {
+        System.setProperty(LOG_LEVEL_PROPERTY, "INFO");
+        System.setProperty(VERBOSE_PROPERTY, "true");
+
+        List<String> failureMessages = captureLogs(Level.DEBUG, () ->
+                new GXRetryListener().onRetryableExecution(null, new NamedRetryable("retryable"), failingRetryState()));
+        assertEquals(1, failureMessages.size(), failureMessages.toString());
+        assertTrue(failureMessages.get(0).contains("exceptionCount: 2"), failureMessages.get(0));
+        assertFalse(failureMessages.stream().anyMatch(message -> message.contains("retry failure stack")),
+                failureMessages.toString());
+
+        List<String> terminationMessages = captureLogs(Level.DEBUG, () ->
+                new GXRetryListener().onRetryPolicyExhaustion(null, new NamedRetryable("retryable"), retryException()));
+        assertEquals(1, terminationMessages.size(), terminationMessages.toString());
+        assertTrue(terminationMessages.get(0).contains("retry policy exhausted"), terminationMessages.get(0));
+        assertFalse(terminationMessages.stream().anyMatch(message -> message.contains("retry termination stack")),
+                terminationMessages.toString());
+    }
+
+    @Test
+    void debugLevelRespectsVerboseForTerminationStackEvent() {
+        System.setProperty(LOG_LEVEL_PROPERTY, "DEBUG");
+        System.setProperty(VERBOSE_PROPERTY, "false");
+
+        List<String> withoutVerbose = captureLogs(Level.DEBUG, () ->
+                new GXRetryListener().onRetryPolicyExhaustion(null, new NamedRetryable("retryable"), retryException()));
+        assertEquals(1, withoutVerbose.size(), withoutVerbose.toString());
+        assertTrue(withoutVerbose.get(0).contains("retry policy exhausted"), withoutVerbose.get(0));
+
+        System.setProperty(VERBOSE_PROPERTY, "true");
+        List<String> withVerbose = captureLogs(Level.DEBUG, () ->
+                new GXRetryListener().onRetryPolicyExhaustion(null, new NamedRetryable("retryable"), retryException()));
+        assertEquals(2, withVerbose.size(), withVerbose.toString());
+        assertTrue(withVerbose.get(1).contains("retry termination stack"), withVerbose.get(1));
     }
 
     private List<String> captureLogs(Level level, Runnable action) {

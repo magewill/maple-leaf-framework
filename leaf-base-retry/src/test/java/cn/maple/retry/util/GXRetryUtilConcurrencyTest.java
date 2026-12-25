@@ -81,6 +81,23 @@ class GXRetryUtilConcurrencyTest {
     }
 
     @Test
+    void cacheTrimIsAppliedImmediatelyWhenInsertingMaxPlusOneKeys() throws Exception {
+        int max = intConstant("MAX_RETRY_TEMPLATE_CACHE_SIZE");
+        int target = intConstant("TARGET_RETRY_TEMPLATE_CACHE_SIZE");
+        clearCache();
+        try {
+            for (int index = 0; index <= max; index++) {
+                GXRetryUtil.retryOperation(context -> "ok", 1, 2000 + index);
+            }
+
+            assertEquals(target, cacheSize(), "inserting max + 1 keys must trim to target before returning");
+            assertTrue(cacheSize() <= max);
+        } finally {
+            clearCache();
+        }
+    }
+
+    @Test
     void concurrentCallsWithSameStrategyCreateSingleCacheEntry() throws Exception {
         GXRetryOptions options = new GXRetryOptions(6, 700L, 1.0, 7000L, 0L, 0L, Map.of(IOException.class, true));
         int concurrency = 16;
@@ -154,7 +171,8 @@ class GXRetryUtilConcurrencyTest {
         }
 
         assertEquals(0, failures.get(), "every call must observe its own strategy");
-        assertTrue(cacheSize() <= 256, "template cache must stay bounded, actual: " + cacheSize());
+        assertTrue(cacheSize() <= intConstant("MAX_RETRY_TEMPLATE_CACHE_SIZE"),
+                "template cache must stay bounded, actual: " + cacheSize());
     }
 
     private int countKeysWith(
@@ -203,6 +221,10 @@ class GXRetryUtilConcurrencyTest {
 
     private int cacheSize() throws Exception {
         return cache().size();
+    }
+
+    private void clearCache() throws Exception {
+        cache().clear();
     }
 
     private Map<?, ?> cache() throws Exception {

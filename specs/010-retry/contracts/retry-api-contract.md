@@ -45,9 +45,11 @@ new GXRetryContext(int retryCount, @Nullable Throwable lastThrowable, @Nullable 
 
 ## 4. 取消契约（D-07）
 
-- 无 token 的既有异步方法：行为完全不变，失败仍统一包装为 `GXBusinessException`；**文档必须声明** `CompletableFuture.cancel(true)` 不会中断在途重试。
+- 无 token 的既有异步方法：非取消类失败仍统一包装为 `GXBusinessException`；`GXRetryCancelledException` 始终不重试并原样抛出；**文档必须声明** `CompletableFuture.cancel(true)` 不会中断在途重试。
 - 带 token 的重载：`token.cancel()` 后，在下一次尝试开始前（即退避结束后、回调执行前）的检查点抛 `GXRetryCancelledException`；**不执行恢复回调**；`CancellationException` 不由框架产生。已进入退避的 `Thread.sleep` 不可被打断，取消在退避结束后生效。
-- 工作线程已中断（`Thread.currentThread().isInterrupted()`）时同样在检查点终止，并抛 `GXBusinessException`（无 token 版本）或 `GXRetryCancelledException`（有 token 版本）。
+- `GXRetryCancelledException` 始终位于重试策略 `excludes` 集合，无论是否提供 token；回调显式抛出该异常时同样不重试且不执行恢复回调。
+- 工作线程已中断（`Thread.currentThread().isInterrupted()`）时在检查点或退避中断终止，统一抛 `GXRetryCancelledException`（继承 `GXBusinessException`）且不执行恢复回调；异步无 token 路径同样原样抛出该异常。
+- 异步取消为协作式：token 或 `CompletableFuture.cancel(true)` 不打断正在执行的回调与退避 `Thread.sleep`，在下一尝试检查点生效。
 
 ## 5. 异常传播契约（保持不变）
 
@@ -55,11 +57,11 @@ new GXRetryContext(int retryCount, @Nullable Throwable lastThrowable, @Nullable 
 | --- | --- | --- |
 | 重试耗尽、无恢复回调 | 原始异常原样抛出（sneaky throw，保留受检类型） | 包装为 `GXBusinessException(e.getMessage(), e)` |
 | 恢复回调执行 | 返回恢复结果；恢复自身抛错则原样抛出 | 同左，异常再被包装 |
-| `Error`（如 `AssertionError`） | 不重试、原样抛出 | 不包装为 `GXBusinessException`，原样抛出 |
+| `Error`（如 `AssertionError`） | 不重试、原样抛出（即使配置恢复回调也不交给恢复回调） | 不包装为 `GXBusinessException`，原样抛出 |
 | 参数非法（次数/间隔/倍率/超时/抖动越界） | `IllegalArgumentException`，且**不触达回调** | 同左（提交前或执行前抛出） |
 
 ## 6. 空值契约
 
-- 包级仍为 `@NullUnmarked`（保持现状）；**新增/修改的公开 API 对可能为空的入参与返回值补 `@Nullable`**：`GXRecoveryCallback` 参数、`GXRetryOptions.retryExceptions` 元素、`GXRetryContext.setAttribute(String, Object)` 与 `getAttribute(String)` 的返回值、`retryOperation` 的返回值。
-- `GXRetryOptions` 的 `retryExceptions` 传 `null`/空 map 时按"默认 `Exception.class → true`"处理（与现状一致）。
+- 既有 5 个包仍为 `@NullUnmarked`（保持现状），`exception` 包按新包规范为 `@NullMarked`；**新增/修改的公开 API 对可能为空的入参与返回值补 `@Nullable`**：`GXRecoveryCallback` 参数、`GXRetryContext.setAttribute(String, Object)` 与 `getAttribute(String)` 的返回值、`retryOperation` 的返回值。
+- `GXRetryOptions.retryExceptions` 构造期防御性复制为不可变 map；传 `null`/空 map 归一为空 map，null key/value 抛 `IllegalArgumentException`（不再按 `@Nullable` 元素处理）。空 map 的实际默认解释：`GXRetryUtil` 按 `Exception.class → true`，`GXRetryConfig` 回落到其 4 类默认集。
 - 同步入口（11 个 `retryOperation*` 与 2 个 `retrySupplier*`）的返回值 MUST 标注 `@Nullable`：回调或恢复回调返回 `null` 时原样返回 `null`。异步入口返回 `CompletableFuture<T>` 本身非空，不标注。

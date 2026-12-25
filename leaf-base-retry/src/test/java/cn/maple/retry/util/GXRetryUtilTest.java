@@ -1,5 +1,6 @@
 package cn.maple.retry.util;
 
+import cn.maple.core.framework.exception.GXBusinessException;
 import cn.maple.retry.callback.GXRetryCallback;
 import cn.maple.retry.config.GXRetryOptions;
 import cn.maple.retry.context.GXRetryContext;
@@ -14,9 +15,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -401,22 +404,85 @@ class GXRetryUtilTest {
     }
 
     @Test
-    void testRetryOperation_RecoveryOverloadRunsRecoveryWithoutRetryingFatalError() {
+    void testRetryOperation_RecoveryOverloadDoesNotCatchFatalError() {
         AtomicInteger attempts = new AtomicInteger(0);
+        AtomicBoolean recovered = new AtomicBoolean(false);
 
-        String result = GXRetryUtil.retryOperation(
-                (GXRetryCallback<String, RuntimeException>) context -> {
-                    attempts.incrementAndGet();
-                    throw new AssertionError("fatal");
-                },
-                context -> {
-                    assertInstanceOf(AssertionError.class, context.getLastThrowable());
-                    assertEquals(0, context.getRetryCount());
-                    return "recovered";
-                });
+        AssertionError error = assertThrows(AssertionError.class, () ->
+                GXRetryUtil.retryOperation(
+                        (GXRetryCallback<String, RuntimeException>) context -> {
+                            attempts.incrementAndGet();
+                            throw new AssertionError("fatal");
+                        },
+                        context -> {
+                            recovered.set(true);
+                            return "recovered";
+                        }));
 
-        assertEquals("recovered", result);
+        assertEquals("fatal", error.getMessage());
         assertEquals(1, attempts.get());
+        assertFalse(recovered.get(), "recovery callback must not run for Error");
+    }
+
+    @Test
+    void testRetryOperation_CancelExceptionOverridesExplicitRetryableMapping() {
+        AtomicInteger attempts = new AtomicInteger(0);
+        Map<Class<? extends Throwable>, Boolean> retryableExceptions = Map.of(
+                Exception.class, true,
+                GXRetryCancelledException.class, true);
+
+        GXRetryCancelledException exception = assertThrows(GXRetryCancelledException.class, () ->
+                GXRetryUtil.retryOperation((GXRetryCallback<String, RuntimeException>) context -> {
+                    attempts.incrementAndGet();
+                    throw new GXRetryCancelledException("stop");
+                }, 3, 100L, 1.0, 1000L, retryableExceptions));
+
+        assertEquals("stop", exception.getMessage());
+        assertEquals(1, attempts.get(), "cancellation exclusion must override explicit retryable mapping");
+    }
+
+    @Test
+    void testRetryOperation_InterruptedDuringBackoffCancelsWithoutRecovery() throws Exception {
+        AtomicInteger attempts = new AtomicInteger(0);
+        AtomicBoolean recovered = new AtomicBoolean(false);
+        CountDownLatch callbackInvoked = new CountDownLatch(1);
+        Thread testThread = Thread.currentThread();
+        Thread interrupter = new Thread(() -> {
+            try {
+                if (callbackInvoked.await(5, TimeUnit.SECONDS)) {
+                    Thread.sleep(50L);
+                    testThread.interrupt();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        interrupter.start();
+        try {
+            GXRetryCancelledException exception = assertThrows(GXRetryCancelledException.class, () ->
+                    GXRetryUtil.retryOperation(
+                            (GXRetryCallback<String, RuntimeException>) context -> {
+                                attempts.incrementAndGet();
+                                callbackInvoked.countDown();
+                                throw new IllegalStateException("temporary");
+                            },
+                            context -> {
+                                recovered.set(true);
+                                return "recovered";
+                            },
+                            3,
+                            1000L));
+
+            assertTrue(exception.getMessage().contains("cancelled"), exception.getMessage());
+            assertInstanceOf(IllegalStateException.class, exception.getCause());
+            assertTrue(Thread.currentThread().isInterrupted(), "interrupt flag must be preserved");
+        } finally {
+            Thread.interrupted();
+            interrupter.join(5000L);
+        }
+
+        assertEquals(1, attempts.get(), "interruption must stop retries during backoff");
+        assertFalse(recovered.get(), "recovery callback must not run for interruption");
     }
 
     @Test
@@ -442,6 +508,29 @@ class GXRetryUtilTest {
         }
 
         assertEquals(0, attempts.get(), "callback must not run when the calling thread is already interrupted");
+        assertFalse(recovered.get(), "recovery callback must not run for cancellation");
+    }
+
+    @Test
+    void testRetryOperation_CancelExceptionIsNeverRetriedWithoutToken() {
+        AtomicInteger attempts = new AtomicInteger(0);
+        AtomicBoolean recovered = new AtomicBoolean(false);
+
+        GXRetryCancelledException exception = assertThrows(GXRetryCancelledException.class, () ->
+                GXRetryUtil.retryOperation(
+                        context -> {
+                            attempts.incrementAndGet();
+                            throw new GXRetryCancelledException("stop");
+                        },
+                        context -> {
+                            recovered.set(true);
+                            return "recovered";
+                        },
+                        3,
+                        100L));
+
+        assertEquals("stop", exception.getMessage());
+        assertEquals(1, attempts.get(), "cancellation must not be retried even when no token is supplied");
         assertFalse(recovered.get(), "recovery callback must not run for cancellation");
     }
 
@@ -503,7 +592,7 @@ class GXRetryUtilTest {
                     executor);
 
             ExecutionException exception = assertThrows(ExecutionException.class, future::get);
-            assertInstanceOf(cn.maple.core.framework.exception.GXBusinessException.class, exception.getCause());
+            assertInstanceOf(GXBusinessException.class, exception.getCause());
             assertEquals("async failed", exception.getCause().getMessage());
         } finally {
             executor.shutdownNow();
@@ -558,7 +647,7 @@ class GXRetryUtilTest {
                     executor);
 
             ExecutionException exception = assertThrows(ExecutionException.class, future::get);
-            assertInstanceOf(cn.maple.core.framework.exception.GXBusinessException.class, exception.getCause());
+            assertInstanceOf(GXBusinessException.class, exception.getCause());
             assertEquals("database unavailable", exception.getCause().getMessage());
         } finally {
             executor.shutdownNow();

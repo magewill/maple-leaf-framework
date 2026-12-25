@@ -49,5 +49,5 @@ Map<Class<? extends Throwable>, Boolean> retryExceptions = Map.of(
         Exception.class, true,
         GXBusinessException.class, false,
         InterruptedException.class, false);
-GXRetryUtil.retryOperation(callback, null, retryExceptions);
+GXRetryUtil.retryOperation(callback, retryExceptions);
 ```

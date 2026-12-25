@@ -1,5 +1,7 @@
 package cn.maple.retry.config;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -12,13 +14,19 @@ import java.util.Map;
  * falls back to retrying every {@link Exception}, while {@link GXRetryConfig} falls back to its own
  * default set. Keep this asymmetry in mind when building options by hand.
  *
+ * <p>{@code retryExceptions} is defensively copied into an unmodifiable map; {@code null} or empty
+ * maps are normalized to an empty map, while null keys or values are rejected with
+ * {@link IllegalArgumentException}.
+ *
  * @param maxAttempts      maximum number of attempts, including the initial one (1 ~ 100)
  * @param initialInterval  initial backoff interval in milliseconds (100 ~ 300000)
  * @param multiplier       backoff multiplier (1.0 ~ 10.0)
  * @param maxInterval      maximum backoff interval in milliseconds (1000 ~ 3600000)
  * @param timeout          total elapsed time budget in milliseconds, {@code 0} means unlimited
  * @param jitter           backoff jitter in milliseconds, {@code 0} means no jitter
- * @param retryExceptions  exception type mapping, {@code true} means retryable, {@code false} means excluded
+ * @param retryExceptions  exception type mapping, {@code true} means retryable, {@code false} means
+ *                         excluded; {@code null}/empty is normalized to an immutable empty map and
+ *                         null keys/values are rejected
  */
 public record GXRetryOptions(
         int maxAttempts,
@@ -43,7 +51,21 @@ public record GXRetryOptions(
 
     public GXRetryOptions {
         validateRetryParameters(maxAttempts, initialInterval, multiplier, maxInterval, timeout, jitter);
-        retryExceptions = retryExceptions == null ? Map.of() : retryExceptions;
+        if (retryExceptions == null || retryExceptions.isEmpty()) {
+            retryExceptions = Map.of();
+        } else {
+            Map<Class<? extends Throwable>, Boolean> exceptionMap = new LinkedHashMap<>();
+            retryExceptions.forEach((exceptionType, retryable) -> {
+                if (exceptionType == null) {
+                    throw new IllegalArgumentException("retry exception type must not be null");
+                }
+                if (retryable == null) {
+                    throw new IllegalArgumentException("retry exception mapping must not be null");
+                }
+                exceptionMap.put(exceptionType, retryable);
+            });
+            retryExceptions = Collections.unmodifiableMap(exceptionMap);
+        }
     }
 
     /**
@@ -62,7 +84,9 @@ public record GXRetryOptions(
     }
 
     /**
-     * Return a copy of these options with the supplied retry exception mapping.
+     * Return a copy of these options with the supplied retry exception mapping. The mapping is
+     * defensively copied into an unmodifiable map; {@code null}/empty is normalized to an empty map
+     * and null keys/values are rejected.
      */
     public GXRetryOptions withRetryExceptions(Map<Class<? extends Throwable>, Boolean> exceptions) {
         return new GXRetryOptions(maxAttempts, initialInterval, multiplier, maxInterval, timeout, jitter, exceptions);

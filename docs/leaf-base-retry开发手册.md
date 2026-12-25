@@ -72,8 +72,8 @@ public RetryTemplate customRetryTemplate() {
 
 | 属性 | 默认 | 语义 |
 | --- | --- | --- |
-| `maple.framework.retry.log.level` | `INFO` | 阈值：`OFF < ERROR < WARN < INFO < DEBUG`；非法值按 `INFO`；`OFF` 全关 |
-| `maple.framework.retry.log.verbose` | `false` | `true` 时额外输出失败堆栈（DEBUG） |
+| `maple.framework.retry.log.level` | `INFO` | 阈值：`OFF < ERROR < WARN < INFO < DEBUG`；`TRACE` 视为 `DEBUG`；非法值按 `INFO`；`OFF` 全关 |
+| `maple.framework.retry.log.verbose` | `false` | `true` 时 WARN 日志增加 `exceptionCount`，并在 DEBUG 级别输出失败/终止堆栈 |
 
 > 两项只能通过 `-D` 或 `System.setProperty` 设置，**无法**写入 `application.yml`，也无法按 profile 区分。级别在每次事件时读取，支持运行期变更。
 
@@ -93,7 +93,7 @@ String result = GXRetryUtil.retryOperation(context -> {
 ```java
 String result = GXRetryUtil.retryOperation(
         context -> remoteCall(),
-        context -> fallbackValue(),     // 重试耗尽、不可重试、中断、超时都会执行
+        context -> fallbackValue(),     // 重试耗尽、可恢复的不可重试异常、超时都会执行；取消/Error 除外
         5,                              // maxAttempts
         200L);                          // initialInterval(ms)
 ```
@@ -140,7 +140,8 @@ token.cancel();   // 下一次尝试前生效，抛 GXRetryCancelledException，
 
 注意：
 
-- `future.cancel(true)` **不会**中断在途重试，需要停止请使用 token。
+- `future.cancel(true)` **不会**中断在途重试，需要停止请使用 token；token 同样为协作式取消，不会打断执行中的回调或退避中的 `Thread.sleep`，只在下一尝试检查点生效。
+- `GXRetryCancelledException` 始终视为不可重试异常，无论是否传入 token。
 - 异步路径会传播调用线程的 MDC / TraceId（内部使用 `GXMdcThreadUtils`）。
 - 异步失败统一包装为 `GXBusinessException`；`Error` 与取消异常原样抛出。
 
@@ -178,7 +179,7 @@ public String performOperation() {
 
 | 入口 | 默认可重试异常 | 说明 |
 | --- | --- | --- |
-| `GXRetryUtil` | **所有 `Exception`** | 含 `GXBusinessException`、`IllegalArgumentException`、`InterruptedException`；不含 `Error` |
+| `GXRetryUtil` | **所有 `Exception`（`GXRetryCancelledException` 始终排除）** | 含 `GXBusinessException`、`IllegalArgumentException`、`InterruptedException`；不含 `Error` |
 | `RetryTemplate` Bean | `GXBusinessException`、`IOException`、`TimeoutException`、`SocketTimeoutException` | 由 `GXRetryConfig` 决定 |
 | `@Retryable` | 注解 `includes`（默认为空 = 全部） | 由注解决定 |
 
@@ -190,7 +191,7 @@ Map<Class<? extends Throwable>, Boolean> retryExceptions = Map.of(
         GXBusinessException.class, false,
         InterruptedException.class, false);
 
-GXRetryUtil.retryOperation(callback, null, retryExceptions);
+GXRetryUtil.retryOperation(callback, retryExceptions);
 ```
 
 匹配规则（与上游一致）：`includes` 为空表示全部匹配；匹配会遍历 `cause` 链；**`excludes` 优先于 `includes`**。
@@ -210,10 +211,10 @@ GXRetryUtil.retryOperation(callback, null, retryExceptions);
 
 ## 7. 性能与缓存
 
-- 每次调用固定开销：1 次容器类型查询（`GXRetryConfig`）、1 次异常映射拷贝、1 个缓存键对象；每次尝试 1 个上下文对象（复制前递为 O(属性数)）。
+- 每次调用固定开销：1 次容器类型查询（`GXRetryConfig`）、2~3 次异常映射复制（取决于是否显式传入映射）、1 个缓存键对象；每次尝试 1 个上下文对象（复制前递为 O(属性数)）。
 - `RetryTemplate` 按策略参数缓存，上限 256；超过后在专用锁内裁剪到 192。工具类**不读取**容器中的 `RetryTemplate` Bean，自定义 Bean 只影响按类型注入。
 - 最坏阻塞：第 k 次重试等待 `min(initialInterval × multiplier^(k-1), maxInterval)`。默认参数（3 次尝试）合计 3000ms；参数上限组合（100 次、初始 300000ms、倍率 10、上限 3600000ms）约 **98 小时**——长重试必须显式设置 `timeout`。
-- 日志：每次失败尝试 1 条 WARN（受级别阈值与 `isEnabled` 双重短路）；重试成功 1 条 INFO；每次重试链开始时 1 条 INFO。
+- 每次尝试失败 1 条 WARN（受级别阈值与 `isEnabled` 双重短路）；重试耗尽/中断/超时还会额外输出 1 条终止 WARN，因此耗尽时最后一次失败共 2 条 WARN；重试成功 1 条 INFO；首次重试开始时 1 条 INFO。
 
 ## 8. 线程安全
 
@@ -231,6 +232,9 @@ GXRetryUtil.retryOperation(callback, null, retryExceptions);
 3. `maple.framework.retry.log.level=OFF` 现在表示"全关"（旧版本反而全开）。
 4. 首次重试会新增 1 条 INFO 日志（旧版本"retry started"因判据错误从未输出）。
 5. `multiplier` 传入 `NaN`/`Infinity` 现在由本模块直接拒绝。
+6. `GXRetryCancelledException` 始终视为不可重试异常，且不执行恢复回调（无论是否传入 token）。
+7. 配置恢复回调时 `Error` 不再交给恢复回调，改为原样抛出。
+8. 退避期间线程被中断时终止为 `GXRetryCancelledException` 且不执行恢复回调，不再按普通耗尽处理。
 
 ## 10. 与其他模块的关系
 

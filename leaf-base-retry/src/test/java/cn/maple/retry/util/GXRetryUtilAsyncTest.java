@@ -172,6 +172,39 @@ class GXRetryUtilAsyncTest {
     }
 
     @Test
+    void cancelledCallbackWithoutTokenIsNotRetriedAndSkipsRecovery() {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicBoolean recovered = new AtomicBoolean(false);
+
+        try {
+            CompletableFuture<String> future = GXRetryUtil.retryOperationAsync(
+                    context -> {
+                        attempts.incrementAndGet();
+                        throw new GXRetryCancelledException("stop");
+                    },
+                    context -> {
+                        recovered.set(true);
+                        return "recovered";
+                    },
+                    3,
+                    100L,
+                    1.0,
+                    1000L,
+                    Map.of(Exception.class, true, GXRetryCancelledException.class, true),
+                    executor);
+
+            ExecutionException exception = assertThrows(ExecutionException.class, future::get);
+            assertInstanceOf(GXRetryCancelledException.class, exception.getCause());
+            assertEquals("stop", exception.getCause().getMessage());
+            assertEquals(1, attempts.get());
+            assertFalse(recovered.get(), "recovery callback must not run for cancellation");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void activeTokenDoesNotAffectSuccessfulRetry() throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         GXCancellationToken token = new GXCancellationToken();

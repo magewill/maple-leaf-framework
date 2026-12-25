@@ -116,6 +116,69 @@ class GXRetryConfigTest {
         assertFalse(policy.isBlank());
     }
 
+    @Test
+    void options_CopyAndFreezeExceptionMapping() {
+        Map<Class<? extends Throwable>, Boolean> mutableExceptions = new HashMap<>();
+        mutableExceptions.put(IOException.class, true);
+
+        GXRetryOptions options = new GXRetryOptions(3, 1000L, 2.0, 10000L, 0L, 0L, mutableExceptions);
+        mutableExceptions.clear();
+        mutableExceptions.put(IllegalArgumentException.class, false);
+
+        assertEquals(Map.of(IOException.class, true), options.retryExceptions());
+        assertThrows(UnsupportedOperationException.class,
+                () -> options.retryExceptions().put(IllegalStateException.class, true));
+    }
+
+    @Test
+    void options_WithRetryExceptionsReturnsImmutableCopy() {
+        GXRetryOptions defaults = GXRetryOptions.defaults();
+        Map<Class<? extends Throwable>, Boolean> mutableExceptions = new HashMap<>();
+        mutableExceptions.put(IOException.class, true);
+
+        GXRetryOptions options = defaults.withRetryExceptions(mutableExceptions);
+        mutableExceptions.put(IllegalArgumentException.class, false);
+
+        assertEquals(Map.of(IOException.class, true), options.retryExceptions());
+        assertEquals(Map.of(), defaults.retryExceptions());
+    }
+
+    @Test
+    void options_RejectNullExceptionTypeAndMapping() {
+        Map<Class<? extends Throwable>, Boolean> nullType = new HashMap<>();
+        nullType.put(null, true);
+        IllegalArgumentException typeException = assertThrows(IllegalArgumentException.class, () ->
+                new GXRetryOptions(3, 1000L, 2.0, 10000L, 0L, 0L, nullType));
+        assertTrue(typeException.getMessage().contains("retry exception type"));
+
+        Map<Class<? extends Throwable>, Boolean> nullMapping = new HashMap<>();
+        nullMapping.put(IOException.class, null);
+        IllegalArgumentException mappingException = assertThrows(IllegalArgumentException.class, () ->
+                new GXRetryOptions(3, 1000L, 2.0, 10000L, 0L, 0L, nullMapping));
+        assertTrue(mappingException.getMessage().contains("retry exception mapping"));
+    }
+
+    @Test
+    void options_TreatNullExceptionMapAsEmptyAndRejectNullElementsOnCopy() {
+        GXRetryOptions fromNull = new GXRetryOptions(3, 1000L, 2.0, 10000L, 0L, 0L, null);
+        assertEquals(Map.of(), fromNull.retryExceptions());
+
+        GXRetryOptions withNull = fromNull.withRetryExceptions(null);
+        assertEquals(Map.of(), withNull.retryExceptions());
+
+        Map<Class<? extends Throwable>, Boolean> nullType = new HashMap<>();
+        nullType.put(null, true);
+        IllegalArgumentException typeException = assertThrows(IllegalArgumentException.class, () ->
+                fromNull.withRetryExceptions(nullType));
+        assertTrue(typeException.getMessage().contains("retry exception type"));
+
+        Map<Class<? extends Throwable>, Boolean> nullMapping = new HashMap<>();
+        nullMapping.put(IOException.class, null);
+        IllegalArgumentException mappingException = assertThrows(IllegalArgumentException.class, () ->
+                fromNull.withRetryExceptions(nullMapping));
+        assertTrue(mappingException.getMessage().contains("retry exception mapping"));
+    }
+
     private void assertMessageContains(String expectedField, Executable executable) {
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, executable);
         assertTrue(exception.getMessage().contains(expectedField), exception.getMessage());

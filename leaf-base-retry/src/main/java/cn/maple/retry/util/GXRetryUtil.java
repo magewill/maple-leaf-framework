@@ -10,12 +10,11 @@ import cn.maple.retry.config.GXRetryOptions;
 import cn.maple.retry.context.GXCancellationToken;
 import cn.maple.retry.context.GXRetryContext;
 import cn.maple.retry.exception.GXRetryCancelledException;
-import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -32,7 +31,8 @@ import java.util.function.Supplier;
  * <p>Default behaviour: up to {@value cn.maple.retry.config.GXRetryConfig#DEFAULT_MAX_ATTEMPTS}
  * attempts, 1000ms initial interval, x2.0 multiplier, 10000ms max interval, no total timeout, no
  * jitter, and <strong>every {@link Exception} is retried</strong> (including
- * {@link GXBusinessException} and {@link InterruptedException}). Exclude deterministic failures
+ * {@link GXBusinessException} and {@link InterruptedException}) except
+ * {@link GXRetryCancelledException}, which is always excluded. Exclude deterministic failures
  * explicitly when the operation is not idempotent:
  *
  * <pre>{@code
@@ -40,20 +40,22 @@ import java.util.function.Supplier;
  *         Exception.class, true,
  *         GXBusinessException.class, false,
  *         InterruptedException.class, false);
- * GXRetryUtil.retryOperation(callback, null, retryExceptions);
+ * GXRetryUtil.retryOperation(callback, retryExceptions);
  * }</pre>
  *
  * <p>Templates are cached per strategy parameters. This utility never reads the {@code RetryTemplate}
  * bean from the container, so a custom bean only affects injection by type.
  *
- * <p>Exceptions are rethrown as-is on the synchronous path (checked types preserved) and wrapped in
+ * <p>Exceptions are rethrown as-is on the synchronous path (checked types preserved; {@link Error}
+ * types are never wrapped or passed to the recovery callback) and wrapped in
  * {@link GXBusinessException} on the asynchronous path. Cancellation (see
- * {@link GXCancellationToken}) throws {@link GXRetryCancelledException} and skips the recovery callback.
+ * {@link GXCancellationToken}), an explicit {@link GXRetryCancelledException} from the callback,
+ * and thread interruption at a checkpoint or during backoff terminate the retry chain with
+ * {@link GXRetryCancelledException} and skip the recovery callback.
  *
  * <p>All synchronous entry points are <em>nullable</em>: when the callback or the recovery callback
  * returns {@code null}, the {@code null} value is returned as-is.
  */
-@Slf4j
 public final class GXRetryUtil {
     private static final int MAX_RETRY_TEMPLATE_CACHE_SIZE = 256;
 
@@ -100,7 +102,7 @@ public final class GXRetryUtil {
                 GXRetryConfig.DEFAULT_MAX_INTERVAL,
                 0L,
                 0L,
-                Collections.emptyMap()));
+                Map.of()));
     }
 
     public static <T, E extends Throwable> @Nullable T retryOperation(
@@ -134,7 +136,7 @@ public final class GXRetryUtil {
             double multiplier,
             long maxInterval) throws E {
         return retryOperation(retryCallback, recoveryCallback, new GXRetryOptions(
-                maxAttempts, initialInterval, multiplier, maxInterval, 0L, 0L, Collections.emptyMap()));
+                maxAttempts, initialInterval, multiplier, maxInterval, 0L, 0L, Map.of()));
     }
 
     public static <T, E extends Throwable> @Nullable T retryOperation(
@@ -169,10 +171,7 @@ public final class GXRetryUtil {
         Objects.requireNonNull(retryCallback, "retryCallback must not be null");
         Objects.requireNonNull(options, "options must not be null");
 
-        GXRetryOptions effectiveOptions = normalizeOptions(options);
-        if (token != null) {
-            effectiveOptions = excludeCancellation(effectiveOptions);
-        }
+        GXRetryOptions effectiveOptions = buildEffectiveOptions(options);
 
         RetryTemplate retryTemplate = createRetryTemplate(effectiveOptions);
         AtomicInteger retryCount = new AtomicInteger(0);
@@ -180,7 +179,7 @@ public final class GXRetryUtil {
         AtomicReference<GXRetryContext> previousContext = new AtomicReference<>();
 
         try {
-            return retryTemplate.execute(new org.springframework.core.retry.Retryable<>() {
+            return retryTemplate.execute(new Retryable<>() {
                 @Override
                 public T execute() throws Throwable {
                     if (isCancelled(token)) {
@@ -204,8 +203,14 @@ public final class GXRetryUtil {
             });
         } catch (RetryException exception) {
             Throwable cause = exception.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
             if (cause instanceof GXRetryCancelledException cancelledException) {
                 throw cancelledException;
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new GXRetryCancelledException("retry operation cancelled", cause);
             }
             if (recoveryCallback != null) {
                 return recover(recoveryCallback, new GXRetryContext(
@@ -247,9 +252,10 @@ public final class GXRetryUtil {
      *
      * <p>The MDC context of the calling thread is propagated to the worker thread. Cancelling the
      * supplied token stops the loop before the next attempt and completes the future exceptionally
-     * with {@link GXRetryCancelledException} without running the recovery callback. Note that
-     * {@link CompletableFuture#cancel(boolean)} does not interrupt an in-flight retry, so use the
-     * token when cancellation must be honoured.
+     * with {@link GXRetryCancelledException} without running the recovery callback. Cancellation is
+     * cooperative: it does not interrupt an in-flight callback or a backoff sleep, and is checked
+     * before the next attempt. Note that {@link CompletableFuture#cancel(boolean)} does not
+     * interrupt an in-flight retry, so use the token when cancellation must be honoured.
      */
     public static <T, E extends Throwable> CompletableFuture<T> retryOperationAsync(
             GXRetryCallback<T, E> retryCallback,
@@ -264,9 +270,7 @@ public final class GXRetryUtil {
         return GXMdcThreadUtils.supplyAsync(() -> {
             try {
                 return doRetry(retryCallback, recoveryCallback, options, token);
-            } catch (Error e) {
-                throw e;
-            } catch (GXRetryCancelledException e) {
+            } catch (Error | GXRetryCancelledException e) {
                 throw e;
             } catch (Throwable e) {
                 throw new GXBusinessException(e.getMessage(), e);
@@ -294,31 +298,25 @@ public final class GXRetryUtil {
                 options.maxInterval(),
                 options.timeout(),
                 options.jitter(),
-                copyRetryExceptions(options.retryExceptions()));
+                options.retryExceptions());
+        RetryTemplate retryTemplate = RETRY_TEMPLATE_CACHE.computeIfAbsent(cacheKey, key -> retryConfig.createCustomRetryTemplate(options));
         evictRetryTemplateCacheIfNecessary();
-        return RETRY_TEMPLATE_CACHE.computeIfAbsent(cacheKey, key -> retryConfig.createCustomRetryTemplate(options));
+        return retryTemplate;
     }
 
-    private static GXRetryOptions normalizeOptions(GXRetryOptions options) {
-        if (!options.retryExceptions().isEmpty()) {
-            return options;
+    private static GXRetryOptions buildEffectiveOptions(GXRetryOptions options) {
+        Map<Class<? extends Throwable>, Boolean> exceptions = new LinkedHashMap<>();
+        if (options.retryExceptions().isEmpty()) {
+            exceptions.put(Exception.class, true);
+        } else {
+            exceptions.putAll(options.retryExceptions());
         }
-        return options.withRetryExceptions(Map.of(Exception.class, true));
-    }
-
-    private static GXRetryOptions excludeCancellation(GXRetryOptions options) {
-        Map<Class<? extends Throwable>, Boolean> exceptions = new LinkedHashMap<>(options.retryExceptions());
         exceptions.put(GXRetryCancelledException.class, false);
-        return options.withRetryExceptions(Collections.unmodifiableMap(exceptions));
+        return options.withRetryExceptions(exceptions);
     }
 
     private static boolean isCancelled(@Nullable GXCancellationToken token) {
         return (token != null && token.isCancelled()) || Thread.currentThread().isInterrupted();
-    }
-
-    private static Map<Class<? extends Throwable>, Boolean> copyRetryExceptions(
-            Map<Class<? extends Throwable>, Boolean> retryExceptions) {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(retryExceptions));
     }
 
     private static void evictRetryTemplateCacheIfNecessary() {
