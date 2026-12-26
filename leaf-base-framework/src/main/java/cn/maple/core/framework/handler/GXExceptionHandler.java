@@ -18,6 +18,7 @@ import jakarta.validation.UnexpectedTypeException;
 import jakarta.validation.ValidationException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.connector.ClientAbortException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -116,10 +117,38 @@ public class GXExceptionHandler {
 
     @ExceptionHandler(ValidationException.class)
     public GXResultUtils<Map<String, Object>> handleValidationException(ValidationException e) {
+        Throwable frameworkException = resolveFrameworkException(e);
+        if (frameworkException instanceof GXBusinessException businessException) {
+            return castValidationResult(handleBusinessException(businessException));
+        }
+        if (frameworkException instanceof GXConciseBusinessException conciseBusinessException) {
+            return castValidationResult(handleConciseBusinessException(conciseBusinessException));
+        }
+        if (frameworkException instanceof GXBeanValidateException beanValidateException) {
+            return castValidationResult(handleGXBeanValidateException(beanValidateException));
+        }
         log.error("Bean validation failed", e);
         HashMap<String, Object> hashMap = new HashMap<>();
         exceptionNotify(e);
         return GXResultUtils.error(GXDefaultResultStatusCode.INTERNAL_SYSTEM_ERROR, hashMap);
+    }
+
+    private @Nullable Throwable resolveFrameworkException(ValidationException e) {
+        Throwable current = e.getCause();
+        for (int depth = 0; current != null && depth < 8; depth++) {
+            if (current instanceof GXBusinessException
+                    || current instanceof GXConciseBusinessException
+                    || current instanceof GXBeanValidateException) {
+                return current;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private GXResultUtils<Map<String, Object>> castValidationResult(GXResultUtils<?> result) {
+        return (GXResultUtils<Map<String, Object>>) result;
     }
 
     @ExceptionHandler(MultipartException.class)
@@ -184,7 +213,7 @@ public class GXExceptionHandler {
 
     @ExceptionHandler(GXConciseBusinessException.class)
     public GXResultUtils<Dict> handleConciseBusinessException(GXConciseBusinessException e) {
-        log.error(e.getMessage());
+        log.error(e.getMessage(), e);
         Dict data = e.getData();
         if (e.getCause() instanceof GXConciseBusinessException businessException) {
             data = businessException.getData();

@@ -83,7 +83,6 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 - `@GXPermission`：权限注解，用于方法级别的权限控制
 - `@GXPermissionCtl`：权限控制注解，用于控制器级别的权限控制
 - `@GXIgnoreLoginIntercept`：忽略登录拦截注解，用于跳过登录验证
-- `@GXValidateCRS`：CSRF验证注解，用于防止跨站请求伪造
 
 #### 3.2.4 日志注解
 
@@ -99,6 +98,10 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 - `@GXSensitiveField`：敏感字段注解，用于标记敏感字段
 
 #### 3.2.6 微服务注解
+
+#### 3.2.7 校验注解
+
+- `@GXValidateCRS`：远程服务校验注解，按 `service` 指定 Spring Bean 调用 `GXCallRemoteValidateService` 完成校验，详见 3.7.4
 
 ### 3.3 异常处理
 
@@ -231,6 +234,13 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - 验证失败时抛出 `GXBeanValidateException`，包含详细的验证错误信息。
     - 默认优先级较高 (`Ordered.HIGHEST_PRECEDENCE + 100`)，确保在业务逻辑执行前进行参数验证。
     - 可以扩展到其他HTTP请求方法注解如 `@PostMapping` 等。
+
+#### 3.7.4 远程服务校验 (`@GXValidateCRS`)
+
+- **功能**：字段或方法返回值标记 `@GXValidateCRS(service = XxxService.class)` 后，由 `GXCallRemoteValidateService` 的 Spring Bean 执行校验；`service` Bean 无法解析时在 HV 首次校验初始化阶段失败（HV 以 `ValidationException` 包装，cause 为固定消息 `Remote validate service is unavailable` 的 `GXBusinessException`，缺失类型仅记录服务端 ERROR 日志）；未调用 `initialize` 直接调用 `isValid` 时抛 `Remote validate service is not initialized`。
+- **空值语义**：被校验值为 `null` 时直接通过；拒绝空值需叠加 `@NotNull` 等标准约束。
+- **自定义违规消息**：远端服务返回 `false` 时生成注解默认消息；如需自定义消息，应在服务实现内先调用 `disableDefaultConstraintViolation()`，再通过 `ConstraintValidatorContext` 添加违规，否则默认消息与自定义违规并存。
+- **异常语义**：远端抛出的 `GXBusinessException`、`GXConciseBusinessException`、`GXBeanValidateException` 在校验器内不二次包装、直接重抛；经 HV 校验路径时 HV 将其包装为 `ValidationException`（cause 保留原异常），`GXExceptionHandler` 会从 cause 链解包并交由对应处理器返回原 `code/msg/data`；上述三类异常的 `msg/data` 会返回客户端，服务实现不得写入内部细节。其他异常（含其他框架异常）在服务端记录日志（模板只含 `valueType`/`errorType`，堆栈保留原始异常信息），并包装为固定 ASCII 消息 `Remote validate service failed` 的 `GXBusinessException`（保留 cause）。
 
 #### 3.6.1 API接口
 

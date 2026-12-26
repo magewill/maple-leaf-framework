@@ -2,7 +2,9 @@ package cn.maple.core.framework.handler;
 
 import cn.hutool.core.lang.Dict;
 import cn.hutool.http.HttpStatus;
+import cn.maple.core.framework.exception.GXBeanValidateException;
 import cn.maple.core.framework.exception.GXBusinessException;
+import cn.maple.core.framework.exception.GXConciseBusinessException;
 import cn.maple.core.framework.util.GXResultUtils;
 import jakarta.validation.ValidationException;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +46,62 @@ class GXExceptionHandlerTest {
         assertNotNull(result.getData());
         assertFalse(result.getData().containsKey("msg"));
         assertTrue(result.getData().isEmpty());
+    }
+
+    @Test
+    @DisplayName("preserves business payload when validation exception wraps a business exception")
+    void shouldPreserveBusinessPayloadWhenValidationExceptionWrapsBusinessException() {
+        GXBusinessException businessException = new GXBusinessException(
+                "业务失败", 422, Dict.create().set("field", "id"));
+
+        GXResultUtils<Map<String, Object>> result = handler.handleValidationException(
+                new ValidationException("HV000028: Unexpected exception during isValid call.", businessException));
+
+        assertEquals(422, result.getCode());
+        assertEquals("业务失败", result.getMsg());
+        assertEquals("id", result.getData().get("field"));
+    }
+
+    @Test
+    @DisplayName("preserves business payload when validation exception wraps a nested business exception")
+    void shouldPreserveBusinessPayloadWhenValidationExceptionWrapsNestedBusinessException() {
+        GXBusinessException businessException = new GXBusinessException(
+                "嵌套业务失败", 409, Dict.create().set("field", "name"));
+
+        GXResultUtils<Map<String, Object>> result = handler.handleValidationException(
+                new ValidationException("outer", new ValidationException("inner", businessException)));
+
+        assertEquals(409, result.getCode());
+        assertEquals("嵌套业务失败", result.getMsg());
+        assertEquals("name", result.getData().get("field"));
+    }
+
+    @Test
+    @DisplayName("preserves bean validation payload when validation exception wraps it")
+    void shouldPreserveBeanValidatePayloadWhenValidationExceptionWrapsBeanValidateException() {
+        GXBeanValidateException beanValidateException = new GXBeanValidateException(
+                "字段校验失败", 400, Dict.create().set("username", "必填"));
+
+        GXResultUtils<Map<String, Object>> result = handler.handleValidationException(
+                new ValidationException("HV000028: Unexpected exception during isValid call.", beanValidateException));
+
+        assertEquals(400, result.getCode());
+        assertEquals("字段校验失败", result.getMsg());
+        assertEquals("必填", result.getData().get("username"));
+    }
+
+    @Test
+    @DisplayName("preserves concise business payload when validation exception wraps it")
+    void shouldPreserveConcisePayloadWhenValidationExceptionWrapsConciseBusinessException() {
+        GXConciseBusinessException conciseException = new GXConciseBusinessException(
+                "简洁业务失败", 409, Dict.create().set("key", "value"));
+
+        GXResultUtils<Map<String, Object>> result = handler.handleValidationException(
+                new ValidationException("HV000028: Unexpected exception during isValid call.", conciseException));
+
+        assertEquals(409, result.getCode());
+        assertEquals("简洁业务失败", result.getMsg());
+        assertEquals("value", result.getData().get("key"));
     }
 
     @Test
