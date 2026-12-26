@@ -20,6 +20,7 @@ class GXSignatureUtilsTest {
         data.put("a", "1");
         data.put("sign", "ignored");
         data.put("empty", "   ");
+        data.put(null, "ignored-null-key");
 
         String signature = GXSignatureUtils.generateSignature(data, "secret");
 

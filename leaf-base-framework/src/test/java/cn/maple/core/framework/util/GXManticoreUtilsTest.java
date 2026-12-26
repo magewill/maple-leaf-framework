@@ -65,8 +65,12 @@ class GXManticoreUtilsTest {
     }
 
     @Test
-    void interruptedRetryBackoffAbortsImmediately() {
-        GXManticoreClient client = new GXManticoreClient("http://127.0.0.1:1", null, null, 200, 200);
+    void interruptedRetryBackoffAbortsImmediately() throws Exception {
+        int closedPort;
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        GXManticoreClient client = new GXManticoreClient("http://127.0.0.1:" + closedPort, null, null, 200, 200);
         client.setRetryPolicy(3, 5000);
 
         Thread.currentThread().interrupt();
@@ -78,6 +82,18 @@ class GXManticoreUtilsTest {
 
             assertTrue(exception.getMessage().contains("interrupted"), "message=" + exception.getMessage());
             assertTrue(elapsedMillis < 5000, "retry backoff must abort on interrupt, elapsed=" + elapsedMillis);
+            assertTrue(Thread.currentThread().isInterrupted(), "interrupt flag must be restored");
+        } finally {
+            Thread.interrupted();
+        }
+
+        GXManticoreClient zeroBackoffClient = new GXManticoreClient("http://127.0.0.1:" + closedPort, null, null, 200, 200);
+        zeroBackoffClient.setRetryPolicy(3, 0);
+        Thread.currentThread().interrupt();
+        try {
+            var exception = assertThrows(RuntimeException.class,
+                    () -> zeroBackoffClient.post("/search", Map.of("index", "articles")));
+            assertTrue(exception.getMessage().contains("interrupted"), "message=" + exception.getMessage());
             assertTrue(Thread.currentThread().isInterrupted(), "interrupt flag must be restored");
         } finally {
             Thread.interrupted();

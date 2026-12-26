@@ -209,9 +209,12 @@ public final class GXManticoreClient {
     }
 
     /**
-     * 退避休眠；返回 {@code false} 表示休眠期间被中断（中断状态已恢复），调用方应终止后续重试。
+     * 重试退避等待；返回 {@code false} 表示等待前已中断或休眠期间被中断（中断状态已恢复），调用方应终止后续重试。
      */
     boolean sleepQuietly(long ms) {
+        if (Thread.currentThread().isInterrupted()) {
+            return false;
+        }
         if (ms <= 0) {
             return true;
         }

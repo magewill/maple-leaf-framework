@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 请求签名工具（{@code key=value&...&maple_sign_key=<key>} 排序拼接后取 MD5 大写十六进制）。
@@ -38,12 +39,12 @@ public class GXSignatureUtils {
             throw new IllegalArgumentException("API key must not be blank");
         }
 
-        String[] keyArray = data.keySet().toArray(new String[0]);
+        String[] keyArray = data.keySet().stream().filter(Objects::nonNull).toArray(String[]::new);
         Arrays.sort(keyArray);
         StringBuilder sb = new StringBuilder();
         int signedFieldCount = 0;
         for (String k : keyArray) {
-            if (k == null || SIGN_FIELD.equals(k)) {
+            if (SIGN_FIELD.equals(k)) {
                 continue;
             }
             String value = data.get(k);

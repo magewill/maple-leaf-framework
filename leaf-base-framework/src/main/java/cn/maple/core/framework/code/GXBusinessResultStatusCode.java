@@ -2,6 +2,16 @@ package cn.maple.core.framework.code;
 
 import lombok.Getter;
 
+/**
+ * 业务/实体状态码枚举（公用状态、账号、审核、商品、订单、活动等）。
+ *
+ * <p>该枚举表达实体或流程状态，主要配合 {@code desc} 用于状态判断与展示，不应作为通用错误响应码目录；
+ * 仅当业务明确需要以该状态码构造异常时，才传给接受 {@link GXResultStatusCode} 的异常等组件。
+ * 本枚举 {@code 0x0}–{@code 0x60} 段值在枚举内唯一。</p>
+ *
+ * <p>商品、订单等业务域状态为历史遗留契约，受模块边界约束不再新增具体业务常量；新增业务状态应放到
+ * 对应扩展模块。</p>
+ */
 @Getter
 public enum GXBusinessResultStatusCode implements GXResultStatusCode {
     NORMAL(0x0, "正常状态", "公用状态"),
@@ -50,10 +60,13 @@ public enum GXBusinessResultStatusCode implements GXResultStatusCode {
 
     EXPIRE(0x60, "过期", "已过期");
 
+    /** 展示消息，实现 {@link GXResultStatusCode#getMsg()}。 */
     private final String msg;
 
+    /** 状态码，实现 {@link GXResultStatusCode#getCode()}。 */
     private final int code;
 
+    /** 枚举级补充说明，经 Lombok 生成 {@code getDesc()} 暴露，不属于 {@link GXResultStatusCode} 接口契约。 */
     private final String desc;
 
     GXBusinessResultStatusCode(int code, String msg, String desc) {

@@ -325,7 +325,7 @@ dabezium:
 if (config == null || config.isEmpty()) {
     log.error("Debezium配置为空，请检查配置信息");
     // 可以选择抛出 GXDebeziumInitialException
-    throw new GXDebeziumInitialException(GXResultStatusCode.PARAM_VALID_ERROR, "Debezium配置为空，无法初始化引擎");
+    throw new GXDebeziumInitialException(GXDefaultResultStatusCode.PARAMETER_VALIDATION_ERROR, "Debezium配置为空，无法初始化引擎");
     // return; // 原有逻辑是直接返回，也可以改为抛出异常
 }
 ```

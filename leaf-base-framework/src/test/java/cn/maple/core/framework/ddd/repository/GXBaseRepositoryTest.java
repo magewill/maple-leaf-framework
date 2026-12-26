@@ -2,10 +2,12 @@ package cn.maple.core.framework.ddd.repository;
 
 import cn.hutool.core.lang.Dict;
 import cn.maple.core.framework.dto.inner.GXBaseQueryParamInnerDto;
+import cn.maple.core.framework.dto.inner.GXUnionTypeEnums;
 import cn.maple.core.framework.dto.inner.GXValidateExistsDto;
 import cn.maple.core.framework.dto.inner.condition.GXCondition;
 import cn.maple.core.framework.dto.inner.field.GXUpdateField;
 import cn.maple.core.framework.dto.res.GXPaginationResDto;
+import cn.maple.core.framework.exception.GXBusinessException;
 import jakarta.validation.ConstraintValidatorContext;
 import org.junit.jupiter.api.Test;
 
@@ -56,6 +58,74 @@ class GXBaseRepositoryTest {
         assertThrows(IllegalArgumentException.class, () -> repository.findOneById(null));
         assertThrows(IllegalArgumentException.class, () -> repository.deleteCondition(null));
         assertThrows(IllegalArgumentException.class, () -> repository.getTableName(null));
+    }
+
+    @Test
+    void shouldUseRepositoryTableNameWhenDefaultMethodsDelegate() {
+        TestRepository repository = new TestRepository();
+        List<GXCondition<?>> conditions = Collections.emptyList();
+        List<GXUpdateField<?>> updateFields = Collections.emptyList();
+        Set<String> columns = Set.of("id");
+        Dict extraData = Dict.create();
+
+        assertDelegatesToRepositoryTable(repository, () -> repository.findByCondition());
+        assertDelegatesToRepositoryTable(repository, () -> repository.findByCondition(conditions));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findByCondition(conditions, columns));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findByCondition(columns));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findOneByCondition(conditions));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findOneByCondition(conditions, columns));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findOneById(1L));
+        assertDelegatesToRepositoryTable(repository, () -> repository.findOneById(1L, columns));
+        assertDelegatesToRepositoryTable(repository, () -> repository.paginate(1, 10, conditions, columns));
+        assertDelegatesToRepositoryTable(repository, () -> repository.paginate(1, 10, conditions));
+        assertDelegatesToRepositoryTable(repository, () -> repository.deleteSoftCondition(conditions, extraData));
+        assertDelegatesToRepositoryTable(repository, () -> repository.deleteSoftCondition(updateFields, conditions, extraData));
+        assertDelegatesToRepositoryTable(repository, () -> repository.deleteCondition(conditions));
+        assertDelegatesToRepositoryTable(repository, () -> repository.checkRecordIsExists(conditions));
+        assertDelegatesToRepositoryTable(repository, () -> repository.updateFieldByCondition(updateFields, conditions));
+    }
+
+    @Test
+    void shouldRejectNullArgumentsWhenUsingDefaultMethods() {
+        TestRepository repository = new TestRepository();
+        List<GXCondition<?>> conditions = Collections.emptyList();
+        List<GXUpdateField<?>> updateFields = Collections.emptyList();
+        Set<String> columns = Set.of("id");
+        Dict extraData = Dict.create();
+
+        assertThrows(IllegalArgumentException.class, () -> repository.findByCondition((List<GXCondition<?>>) null, columns));
+        assertThrows(IllegalArgumentException.class, () -> repository.findOneByCondition((List<GXCondition<?>>) null));
+        assertThrows(IllegalArgumentException.class, () -> repository.findOneByCondition((List<GXCondition<?>>) null, columns));
+        assertThrows(IllegalArgumentException.class, () -> repository.findOneById((Long) null, columns));
+        assertThrows(IllegalArgumentException.class, () -> repository.deleteSoftCondition((List<GXCondition<?>>) null, extraData));
+        assertThrows(IllegalArgumentException.class, () -> repository.deleteSoftCondition((List<GXUpdateField<?>>) null, conditions, extraData));
+        assertThrows(IllegalArgumentException.class, () -> repository.deleteSoftCondition(updateFields, (List<GXCondition<?>>) null, extraData));
+        assertThrows(IllegalArgumentException.class, () -> repository.checkRecordIsExists((List<GXCondition<?>>) null));
+        assertThrows(IllegalArgumentException.class, () -> repository.updateFieldByCondition((List<GXUpdateField<?>>) null, conditions));
+        assertThrows(IllegalArgumentException.class, () -> repository.updateFieldByCondition(updateFields, (List<GXCondition<?>>) null));
+        assertThrows(IllegalArgumentException.class, () -> repository.getPrimaryKeyName((TestEntity) null));
+    }
+
+    @Test
+    void shouldThrowBusinessExceptionWhenUnionQueryIsNotImplemented() {
+        TestRepository repository = new TestRepository();
+
+        GXBusinessException findByCondition = assertThrows(GXBusinessException.class, () ->
+                repository.findByCondition((GXBaseQueryParamInnerDto) null, (List<GXBaseQueryParamInnerDto>) null, (GXUnionTypeEnums) null));
+        GXBusinessException findOneByCondition = assertThrows(GXBusinessException.class, () ->
+                repository.findOneByCondition((GXBaseQueryParamInnerDto) null, (List<GXBaseQueryParamInnerDto>) null, (GXUnionTypeEnums) null));
+        GXBusinessException paginate = assertThrows(GXBusinessException.class, () ->
+                repository.paginate((GXBaseQueryParamInnerDto) null, (List<GXBaseQueryParamInnerDto>) null, (GXUnionTypeEnums) null));
+
+        assertEquals("Please implement findByCondition", findByCondition.getMessage());
+        assertEquals("Please implement findOneByCondition", findOneByCondition.getMessage());
+        assertEquals("Please implement paginate", paginate.getMessage());
+    }
+
+    private static void assertDelegatesToRepositoryTable(TestRepository repository, Runnable invocation) {
+        repository.lastTableName = null;
+        invocation.run();
+        assertEquals("demo_table", repository.lastTableName);
     }
 
     static class TestEntity {

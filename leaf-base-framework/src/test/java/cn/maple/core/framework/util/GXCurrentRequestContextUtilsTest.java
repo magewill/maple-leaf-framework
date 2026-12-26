@@ -149,9 +149,11 @@ class GXCurrentRequestContextUtilsTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader(GXTokenConstant.TOKEN_NAME, "   ");
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
-
-        assertFalse(GXCurrentRequestContextUtils.tokenExists());
-        RequestContextHolder.resetRequestAttributes();
+        try {
+            assertFalse(GXCurrentRequestContextUtils.tokenExists());
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     @Test

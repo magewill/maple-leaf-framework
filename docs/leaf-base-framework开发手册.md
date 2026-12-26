@@ -128,6 +128,42 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 ### 3.5 DDD支持
 
+`cn.maple.core.framework.ddd` 提供 DDD 公共契约，框架不提供业务实现：
+
+- **`@GXDomainEntity`**（`ddd.annotation`）：领域实体/聚合标记，元标注 `@Component` 与 `@Scope("prototype")`（并带 `@Documented`、`@Inherited`）。位于组件扫描范围（主类 `@GXEnableLeafFramework` 扫描 `cn.maple`，或应用自定义 `@ComponentScan` 覆盖其包）内的标注类会注册为原型 Bean；注入单例时通过 `ObjectProvider` 获取，直接 `new` 的实例不经过容器。
+- **`GXBaseRepository<T, ID>`**（`ddd.repository`）：仓储基础契约，包含 `updateOrCreate`、`findByCondition`、`findOneByCondition`、`findOneById`、`paginate`、`deleteSoftCondition`、`deleteCondition`、`checkRecordIsExists`、`updateFieldByCondition` 与 Bean Validation 适配 `validateExists`；`getTableName()`/`getPrimaryKeyName()` 绑定当前仓储表/集合与主键。默认方法绑定 `getTableName()`，带 `tableName` 参数的重载直接使用入参。
+    - 默认方法对 `condition`/`id`/`entity`/`updateFieldList` 等入参做非空断言（`IllegalArgumentException`），但 `paginate(Integer, Integer, List, Set)` 与 `paginate(Integer, Integer, List)` 两个默认重载不校验 `condition`（是否接受 `null` 由实现决定）。带 `tableName` 参数的重载不在接口层校验：MyBatis 要求 `condition` 非空，MongoDB 将 `null`/空条件视为无附加条件（删除/更新/检查返回 `0`/`false`），Elasticsearch 各方法校验不一致（见下条）；调用方应始终传入非空 `condition`。
+    - union 查询重载（带 `unionQueryParamInnerDtoLst`、`GXUnionTypeEnums` 的 `findByCondition`/`findOneByCondition`/`paginate`）为可选能力，默认抛 `GXBusinessException`，当前仅 `GXMyBatisRepository` 实现。
+    - 未命中返回不统一：`GXMongoRepository` 返回空 `Dict`，`GXElasticsearchRepository` 返回 `null`，`GXMyBatisRepository` 透传 DAO；调用方需兼容两种形态。
+    - 批量删除/更新的空条件保护由实现决定：`GXMyBatisRepository` 的删除方法与 `updateFieldByCondition` 空列表抛 `GXBusinessException`（后者 `null` 条件抛 `IllegalArgumentException`），`GXMongoRepository` 返回 `0`/`false`，`GXElasticsearchRepository` 的 `deleteCondition` 抛 `GXBusinessException`、`updateFieldByCondition` 对 `null` 条件抛 `IllegalArgumentException` 且空列表返回 `0`、`deleteSoftCondition` 无更新字段且无 `extraData` 时直接返回 `0`；调用前应确保条件非空。
+    - `columns`、`extraData` 可为 `null`（空时按默认列/忽略额外更新字段处理）；`validateExists` 的 `ConstraintValidatorContext` 被所有实现忽略，可为 `null`（`GXValidateDBExistsService` 异步路径显式传 `null`）。
+    - 本包为 `@NullUnmarked`；迁移 `@NullMarked` 需跨 `leaf-base-datasource`/`leaf-base-datasource-mongodb`/`leaf-base-elasticsearch` 对齐可空参数与返回值。
+- **`GXDomainEventPublisher`**（`ddd.publisher`）：领域事件发布器 SPI，框架不提供默认 Bean、不自动注册；下游覆写 `publish(Object)` 并声明为 Spring Bean（可桥接 Spring `ApplicationEventPublisher` 或消息中间件）。未覆写时接口默认方法抛 `GXBusinessException("Please implement publish")`；接口只有 default 方法，不能作为函数式接口或方法引用使用。
+- **`GXBaseGateway`**（`ddd.gateway`）、**`GXBasePresenter`**（`ddd.presenter`）、**`GXBaseDomainObjectFactory`**（`ddd.factory`）：空标记 SPI，分别用于外部系统访问边界、展现层转换与领域对象重建；框架不提供实现也不自动注册 Bean。
+
+使用示例：
+
+```java
+@GXDomainEntity
+public class OrderEntity {
+    // 领域状态与行为
+}
+
+@Component
+public class SpringDomainEventPublisher implements GXDomainEventPublisher {
+    private final ApplicationEventPublisher publisher;
+
+    public SpringDomainEventPublisher(ApplicationEventPublisher publisher) {
+        this.publisher = publisher;
+    }
+
+    @Override
+    public void publish(Object event) {
+        publisher.publishEvent(event);
+    }
+}
+```
+
 ### 3.6 API层定义
 
 ### 3.8 配置类
@@ -276,17 +312,28 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.6.1 API接口
 
-- `GXBaseServeApi`：一个基础 API 接口，定义了通用的数据操作方法，支持条件查询、分页、更新、删除等操作，设计上遵循线程安全和内存安全的最佳实践。
-- `GXBaseServeApiImpl`：`GXBaseServeApi` 接口的基础实现，封装了常用的数据操作方法，通过反射机制调用底层服务类的方法，支持静态绑定和动态绑定两种方式指定目标服务类，并实现了线程安全和内存安全的最佳实践。
+- `GXBaseServeApi`：通用数据 API 接口，定义条件查询、分页、更新、删除、字段更新和条件表转换等操作。
+- `GXBaseServeApiImpl`：`GXBaseServeApi` 默认实现，通过反射把操作分派给绑定服务类（`getTableName`/`findByCondition`/`paginate`/`updateOrCreate` 等）。
+    - 绑定方式：`staticBindServeServiceClass(Class)` 按当前实例的二进制类名（`Class#getName()`）注册静态绑定；`callBindTargetServeSericeClass(Class)` 设置线程级动态绑定，仅对随后一次 API 操作生效，操作结束（含抛异常）后自动清理；传入 `null` 不改变当前绑定。
+    - 失败语义：服务类未绑定、Spring Bean 缺失或方法不存在时，查询返回空列表/`null`，写操作返回 `null`/0；服务方法真实执行失败（`GXBusinessException`、`GXBeanValidateException` 等）与结果转换失败（`GXConvertException`）向上抛出，不再被吞掉。
+    - 转换语义：`findByCondition`、`findOneByCondition` 与 `paginate`（未指定 `CopyOptions` 时）以及 `sourceToTarget(reqDto, targetClass)` 沿用框架默认转换策略（源为 `GXBaseData` 子类时走 CGLIB 转换，支持枚举 `toString()` 等字段转换）；`paginate` 始终返回新分页对象并保留 `total/pages/pageSize/currentPage`，内部查询参数显式通过构建器生成（保留 `paginateCount=true` 与非空 `paramMap` 默认值），`copyOptions` 仅作用于结果记录转换。
+    - 条件转换：`convertTableConditionToConditionExp(Table)` 使用绑定服务表名，表名不可得时条件表别名可为 `null`；`convertTableConditionToConditionExp(String, Table)` 仍要求别名非 `null`（否则抛 `NullPointerException`）。
+    - 边界：`findSingleFieldByCondition` 拒绝空白字段名（`IllegalArgumentException`）；`findById` 拒绝空主键（`NullPointerException`）；`sourceToTarget` 源对象为 `null` 返回 `null`；`callMethod` 方法不存在返回 `null`；静态绑定映射为 JVM 级共享状态，同名类重复绑定以最后一次为准。
 
 #### 3.6.2 API数据传输对象 (DTO)
 
 - `GXBaseApiReqDto`：基础的API请求DTO，继承自 `GXBaseReqDto`，作为所有API请求DTO的基类。
-- `GXQueryParamApiReqDto`：通用的查询参数API请求DTO，继承自 `GXBaseApiReqDto`。它封装了进行复杂查询所需的各种参数，例如：
+- `GXBaseApiResDto`：基础的API响应DTO，继承自 `GXBaseResDto`，作为所有API响应DTO的基类。
+- `GXHttpQueryParamApiReqDto`：HTTP 查询/更新请求 DTO，字段均可为 `null`：
+    - `tableName`：目标表名。
+    - `conditionLst`：条件表（Guava `HashBasedTable`，行=字段名、列=操作符、值=条件值）。
+    - `updateFieldLst`：字段更新项列表（`GXUpdateFieldRequest`）。
+    - `columns`：查询列集合；`column`：单字段查询列名。
+- `GXRpcQueryParamApiReqDto`：RPC 查询请求 DTO，字段语义与内部查询参数 `GXBaseQueryParamInnerDto` 对齐：
     - `tableName` 和 `tableNameAlias`：主表名及其别名，用于JOIN查询。
-    - `page` 和 `pageSize`：分页参数，默认为第一页，每页默认大小。
+    - `page` 和 `pageSize`：分页参数，默认沿用 `GXCommonConstant` 的默认页码与每页条数。
     - `condition`：查询条件列表，使用 `GXCondition` 对象定义复杂的过滤逻辑。
-    - `columns`：需要查询的数据列集合。
+    - `columns`：需要查询的数据列集合，为空时查询全部列。
     - `orderByField`：排序字段，一个Map，键为字段名，值为排序方向（asc/desc）。
     - `groupByField`：分组字段集合。
     - `methodName`：`GXBaseData` 及其子类中的方法名，用于在查询后自动调用额外处理逻辑。
@@ -296,13 +343,9 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - `joins`：JOIN连接信息列表，使用 `GXJoinDto` 定义连接表、类型和条件。
     - `extraData`：额外参数，配合 `methodName` 使用。
     - `rawSQL`：原始SQL语句，如果提供此字段，框架将直接执行此SQL，不再自动拼接。
-    - `ignoreDataFilter`：是否忽略数据权限，默认为false。
-- `GXBaseApiResDto`：基础的API响应DTO，继承自 `GXBaseResDto`，作为所有API响应DTO的基类。
-
-#### 3.5.1 领域驱动设计
-
-- 提供了DDD相关的基础设施，支持领域驱动设计开发
-- 包含实体、值对象、仓储、领域服务等DDD概念的基础实现
+    - `ignoreDataFilter`：是否忽略数据权限，默认为 `false`。
+- `GXUpdateFieldRequest`：字段更新请求记录（`tableName`/`fieldName`/`className`/`value`），由 `GXCommonUtils#convertUpdateFieldRequestLst` 解析 `className` 为 `GXUpdateField` 子类并实例化；`value` 可为 `null`。
+- `GXHttpInvokerApiErrorResDto`：HTTP 调用方认证失败响应 DTO，包含 `timestamp`/`status`/`code`/`message`/`path`，由 `GXExceptionHandler` 在 WebClient/Feign Token 异常时构造。
 
 ### 3.9 Web 拦截与增强 (`cn.maple.core.framework.web` 包)
 
@@ -311,6 +354,13 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 - **`GXWebMvcConfigurer`** (`web/config`): 启用 `@EnableSpringDataWebSupport`；CORS 映射与 `GXCORSConfig` 共用 `cors.allow.*`/`cors.max.age`；收集容器全部 `GXAuthorizationInterceptor` Bean，按 `@Order`/`Ordered` 升序注册（同序按 Bean 名称排序，同一实例经多个 Bean 名暴露只注册一次）；未提供 include/exclude 路径配置。
 - **`GXHandlerMethodArgumentResolverConfigurer`** (`web/config`): 收集全部 `GXCustomerHandlerMethodArgumentResolver` Bean，按 `@Order`/`Ordered`/Bean 名称排序去重后注册到 `RequestMappingHandlerAdapter` 现有解析器列表最前面（先于 Spring 内置解析器）；无自定义 Bean 时不替换现有列表；缺少 `RequestMappingHandlerAdapter` Bean 的应用上下文启动失败。
 - **`web/interceptor` 拦截器**: `GXAuthorizationInterceptor` 默认放行，`GXBaseSSOPermissionInterceptor` 为抽象标记基类；`GXTraceIdInterceptor` 把请求属性 `X-B3-TraceId`（缺省取 MDC）写入同名响应头，MDC 初始化/清理由 `GXBaseRequestLoggingFilter` 负责；`GXVerifyDeployEnvironmentInterceptor` 仅在 `verify.deploy.environment=true` 时校验请求头 `DEPLOY_REQUEST_ENV`、系统属性 `DEPLOY_ENV` 与当前激活 Profile 一致，不一致返回 HTTP 403、`Content-Type: application/json;charset=UTF-8` 与 `{"code":403,"msg":"Deploy environment mismatch","data":null}`；`GXRenewalTokenInterceptor` 在唯一 `GXRenewalTokenService` 的 `renewalToken()` 返回 `true` 时写入 `Renewal-Token` 响应头（值为空白时写 `renew`）。
+
+### 3.10 结果状态码 (`cn.maple.core.framework.code` 包)
+
+- **`GXResultStatusCode`**: 结果状态码契约，`getCode()` 返回原样数值（不做 HTTP 协议语义映射），`getMsg()` 返回非空白展示消息，`getExtraData()` 默认每次返回新的空 `Dict`（异常构造器通过 `putAll` 复制到 `data`）。
+- **`GXDefaultResultStatusCode`**: `OK`/`SMS_SEND_SUCCESS` 为 200 成功别名，`INTERNAL_SYSTEM_ERROR` 为 500；自定义段 `0x500`–`0x590`、`0x600`–`0x670`、`0x1000`。`SMS_SEND_FAILURE` 使用独立错误码 `0x590`（不再复用 200）；`TOKEN_TIMEOUT_EXIT` 的 `EXIT` 为历史拼写保留；短信、验证码、账号等业务域常量属历史遗留，冻结新增。
+- **`GXBusinessResultStatusCode`**: 实体/流程状态码（`0x0`–`0x60`），`desc` 经 `getDesc()` 暴露但不属于 `GXResultStatusCode` 接口契约；不宜作为通用错误响应码目录，新业务状态放扩展模块。
+- **`GXResultUtils`**: `ok`/`error` 均提供 `GXDefaultResultStatusCode` 与通用 `GXResultStatusCode` 重载，传入 `null` 时回退默认结果。
 
 ## 4. 使用方法
 
