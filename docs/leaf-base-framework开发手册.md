@@ -54,6 +54,15 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 - `GXSpELToolUtils`：Spring表达式语言工具类
 - `GXConcurrentToolsUtils`：并发工具类
 
+#### 3.1.6 常量类
+
+- `GXBuilderConstant`：SQL 条件操作符片段（同时作为表查询条件的键，精确匹配、区分大小写）、JOIN 类型、逻辑删除标记与 JSON 查询模板。
+- `GXCommonConstant`：分页默认值（页码从 1 开始、默认 20、上限 10000）、数字校验正则、运行环境标识、数据源连接串解密参数（系统属性 `maple.ds.secret` / 环境变量 `DS_SECRET_KEY`）、请求头与请求属性名；`COMMON_ENCRYPT_KEY` 为兼容历史密文保留的拼接键，不构成安全密钥。
+- `GXDataSourceConstant`：表条件操作符到 `GXCondition` 工厂的只读映射；`getFunction(op)` 未命中返回 `null`，`GXCommonUtils.convertTableConditionToConditionExp` 对未注册操作符抛 `GXBusinessException`。`EQ`/`NOT_EQ`/`LT`/`LE`/`GT`/`GE` 保留小数精度，可精确转为整数的值统一按 `Long` 绑定。
+- `GXTokenConstant`：Token 请求头名、载荷字段名、缓存桶名、过期/续期阈值（单位秒）与默认密钥；默认密钥仅用于开发或兼容，生产须显式覆盖，边界见模块 `AGENTS.md`。
+- `GXEventNameConstant`：实体生命周期事件名称（`*ING` 前置、`*ED` 后置）。
+- `GXHttpInvokerConstant`：`@GXHttpInvokerAuthToken` 的调用端取值 `feign`/`webClient`（忽略大小写匹配，其他值不触发令牌校验）。
+
 ### 3.2 注解
 
 #### 3.2.7 缓存配置类
@@ -72,7 +81,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.2.1 框架注解
 
-- `@GXEnableLeafFramework`：启用Maple Leaf Framework框架的注解。通过在Spring Boot应用的主配置类上添加此注解，可以自动导入框架的核心配置 `GXFrameworkConfig`，并确保其具有最高加载优先级。
+- `@GXEnableLeafFramework`：在 Spring Boot 应用主配置类上启用框架组件扫描的注解。其本质等价于 `@ComponentScan("cn.maple")`（排除 Spring Boot 自动配置类），扫描根固定为 `cn.maple`，不提供自定义包属性；`GXFrameworkConfig` 通过 `AutoConfiguration.imports` 自动装配，不由本注解导入，本注解也不设置加载优先级。
 
 #### 3.2.2 缓存注解
 
@@ -80,22 +89,20 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.2.3 安全注解
 
-- `@GXPermission`：权限注解，用于方法级别的权限控制
-- `@GXPermissionCtl`：权限控制注解，用于控制器级别的权限控制
-- `@GXIgnoreLoginIntercept`：忽略登录拦截注解，用于跳过登录验证
+- `@GXPermission`：方法级权限项元数据；`permissionName`/`permissionCode` 必填且不可为空白，`moduleCode`/`moduleName` 留空时回退到类型上的 `@GXPermissionCtl`，空白权限项在采集阶段被跳过并记录 WARN。
+- `@GXPermissionCtl`：类型级权限模块元数据；`moduleName`/`moduleCode` 必填且不可为空白，仅在该类被 `dev`/`local`/`test` Profile 下的权限采集监听器扫描时生效。
+- `@GXIgnoreLoginIntercept`：忽略登录拦截注解，用于跳过登录验证；方法级只跳过该方法，类型级跳过该类型下全部接口。
 
 #### 3.2.4 日志注解
 
-- `@GXBusinessLog`：业务日志注解，用于记录业务操作日志
-- `@GXStopWatch`：计时注解，用于方法执行时间统计
+- `@GXBusinessLog`：业务日志注解，属性为 `name`、`description`；可标注方法或类型，方法级优先，类型级作为留空时的默认值。
+- `@GXStopWatch`：计时注解，用于方法或类型内方法执行时间统计；无属性。
 
 #### 3.2.5 数据处理注解
 
-- `@GXIgnoreLoginIntercept`：忽略登录拦截注解，用于标记不需要进行登录验证的接口或控制器，允许未登录用户直接访问。常用于登录接口、注册接口、公开API等场景。
-- `@GXFeignHeader`：Feign请求头注解，用于在微服务间调用时，将指定的HTTP请求头信息从调用方透传到被调用方。常用于传递用户认证信息、租户ID、追踪ID等上下文信息。
-
-- `@GXSensitiveData`：敏感数据注解，用于标记敏感数据类
-- `@GXSensitiveField`：敏感字段注解，用于标记敏感字段
+- `@GXSensitiveData`：标记需要敏感字段加解密处理的数据类型，配合 `@GXSensitiveField` 使用。
+- `@GXSensitiveField`：标记需要加解密的 `String` 字段；`serviceClazz` 默认 `GXSensitiveFieldDeEncryptService`，`encryptAlgorithm`/`decryAlgorithm` 为服务 Bean 方法名（默认 `encryptAlgorithm`/`decryptAlgorithm`），`deEncryptKey` 留空时读取 `common.sensitive.data.key`。
+- `@GXFeignHeader` 位于 `leaf-base-feign` 模块的 `cn.maple.feign.annotation` 包，不属于本模块注解包，用法见 4.11。
 
 #### 3.2.6 微服务注解
 
@@ -212,28 +219,32 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 - **特点**：
     - 线程安全。
     - 记录信息包括：业务名称、描述、方法名、请求参数、客户端IP、执行时间、请求时间、用户名。
-    - 支持在类级别和方法级别使用注解，方法级别注解会覆盖类级别。
+    - 支持在类级别和方法级别使用注解，方法级别注解会覆盖类级别；注解解析兼容 JDK/CGLIB 代理及组合注解。
     - 目标方法抛出的异常会被记录并继续向上抛出。
     - 日志记录过程中的异常会被捕获并记录，不影响主业务流程。
+    - **敏感信息提示**：切面会把全部入参序列化为 JSON 写入业务日志，不会自动过滤口令、令牌、证件号等字段，含敏感入参的方法不应直接标注或需先自行脱敏。
 - **依赖**：需要 `GXBusinessLogService` 的实现来获取用户名和保存日志。
 
 #### 3.7.2 方法耗时监控切面 (`GXStopWatchAspect`)
 
 - **功能**：拦截标记了 `@GXStopWatch` 注解的方法或类中的所有方法，监控其执行时间。
 - **特点**：
-    - 记录方法的调用参数、返回结果和执行耗时。
+    - 记录方法的调用参数、返回结果和执行耗时：入参在 INFO 级别输出，返回结果与耗时在 DEBUG 级别输出。
     - 集成 `GXTraceIdContextUtils`，日志输出会包含分布式追踪ID。
     - 通过 `@Order(Ordered.HIGHEST_PRECEDENCE)` 确保切面最先执行，以准确测量方法耗时。
     - 目标方法异常不会被吞噬。
+    - **敏感信息提示**：入参与返回值 JSON 不会被自动脱敏；含口令、令牌等敏感参数的类或方法不应直接标注，或需先对参数/返回值脱敏。
 
 #### 3.7.3 请求参数验证切面 (`GXValidateRequestParamAspect`)
 
-- **功能**：拦截标记了 `@GetMapping` 注解的方法，自动对请求参数进行JSR 303/JSR 380 (Bean Validation) 验证。
+- **功能**：拦截方法上直接标注 `@GetMapping` 的 Bean 方法，自动对请求参数进行 JSR 303/JSR 380 (Bean Validation) 验证。
+- **校验器来源**：优先复用容器中的 `jakarta.validation.Validator` Bean（继承 Spring Boot 与 `GXFrameworkConfig` 的 `fail-fast`、自定义约束校验器配置）；容器中不存在 `Validator` Bean 时回退默认 Bean Validation 工厂并输出一次 WARN，`@PreDestroy` 仅关闭自建工厂。
 - **特点**：
     - 线程安全，使用标准的 `jakarta.validation.Validator`。
-    - 验证失败时抛出 `GXBeanValidateException`，包含详细的验证错误信息。
+    - 验证失败时抛出 `GXBeanValidateException`（沿用既有 `code=500` 约定），`data` 以属性路径为 key；同一属性路径的多条约束消息以 `"; "` 拼接，消息模板中的 `{fieldName}` 替换为属性路径；debug 日志只记录属性路径与消息模板。
     - 默认优先级较高 (`Ordered.HIGHEST_PRECEDENCE + 100`)，确保在业务逻辑执行前进行参数验证。
-    - 可以扩展到其他HTTP请求方法注解如 `@PostMapping` 等。
+    - 目标 Bean 优先取 join point 的 target，仅 target 为空时按方法声明类型从容器回退查找。
+- **覆盖边界**：仅匹配 `@GetMapping`，不拦截 `@PostMapping`/`@PutMapping`/`@DeleteMapping`/`@PatchMapping`/`@RequestMapping`，不校验返回值，不限制目标 Bean 是否为 Controller；仅校验默认分组，不读取 `@Validated` 声明的分组。
 
 #### 3.7.4 远程服务校验 (`@GXValidateCRS`)
 
@@ -276,7 +287,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 ### 4.1 启用框架
 
-在Spring Boot应用的主类上添加 `@GXEnableLeafFramework` 注解即可启用 Maple Leaf Framework 的核心功能。此注解会自动导入框架的基础配置，并赋予最高加载优先级，确保框架组件正确初始化。
+在Spring Boot应用的主类上添加 `@GXEnableLeafFramework` 注解即可启用 Maple Leaf Framework 的组件扫描。该注解本质是 `@ComponentScan("cn.maple")`（排除自动配置类），扫描根固定为 `cn.maple`；`GXFrameworkConfig` 由 `AutoConfiguration.imports` 自动装配，不依赖本注解导入，也不设置加载优先级。
 
 **示例：**
 
@@ -662,20 +673,20 @@ public class CacheConfig {
 ```java
 @RestController
 @RequestMapping("/api/users")
-@GXPermissionCtl("sys:user")
+@GXPermissionCtl(moduleCode = "sys", moduleName = "系统管理")
 public class UserController implements GXBaseController{
     
     @GetMapping("/list")
-    @GXPermission("list")
+    @GXPermission(permissionCode = "user:list", permissionName = "用户列表")
     public GXResultUtils<List<UserVO>> list() {
-        // 需要 sys:user:list 权限
+        // 权限码 user:list，模块 sys
         return GXResultUtils.ok(userService.list());
     }
     
     @PostMapping("/save")
-    @GXPermission("save")
+    @GXPermission(permissionCode = "user:save", permissionName = "保存用户")
     public GXResultUtils<Boolean> save(@RequestBody UserDTO userDTO) {
-        // 需要 sys:user:save 权限
+        // 权限码 user:save，模块 sys
         return GXResultUtils.ok(userService.save(userDTO));
     }
     
@@ -695,14 +706,14 @@ public class UserController implements GXBaseController{
 public class UserServiceImpl implements UserService {
     
     @Override
-    @GXBusinessLog(value = "创建用户", operateType = "CREATE")
+    @GXBusinessLog(name = "创建用户", description = "创建用户")
     public boolean createUser(UserDTO userDTO) {
         UserEntity entity = convertToEntity(userDTO);
         return userMapper.insert(entity) > 0;
     }
     
     @Override
-    @GXBusinessLog(value = "更新用户", operateType = "UPDATE")
+    @GXBusinessLog(name = "更新用户", description = "更新用户")
     public boolean updateUser(UserDTO userDTO) {
         UserEntity entity = convertToEntity(userDTO);
         return userMapper.updateById(entity) > 0;
@@ -717,7 +728,7 @@ public class UserServiceImpl implements UserService {
 public class ComplexServiceImpl implements ComplexService {
     
     @Override
-    @GXStopWatch("复杂计算操作")
+    @GXStopWatch
     public Result complexOperation() {
         // 执行耗时操作
         return result;
@@ -734,16 +745,18 @@ public class UserDTO {
     private Long id;
     private String username;
     
-    @GXSensitiveField(strategy = SensitiveStrategy.PHONE)
+    @GXSensitiveField
     private String phone;
     
-    @GXSensitiveField(strategy = SensitiveStrategy.EMAIL)
+    @GXSensitiveField
     private String email;
     
-    @GXSensitiveField(strategy = SensitiveStrategy.ID_CARD)
+    @GXSensitiveField
     private String idCard;
 }
 ```
+
+`@GXSensitiveField` 默认调用 `GXSensitiveFieldDeEncryptService` 的 `encryptAlgorithm`/`decryptAlgorithm` 方法；密钥可在字段上通过 `deEncryptKey` 指定，留空时读取配置项 `common.sensitive.data.key`（未配置时抛出 `GXBusinessException`）。
 
 ### 4.9 使用事件机制
 
@@ -976,8 +989,9 @@ public class Application implements ApplicationContextAware {
 
 **解决方案**：
 1. 确保实现了权限检查的拦截器或切面
-2. 检查权限标识是否正确设置
-3. 确保方法是通过Spring代理调用的，而不是内部调用
+2. 检查权限标识是否正确设置：`permissionName`/`permissionCode` 以及 `moduleName`/`moduleCode` 均不可为空白，空白项会在采集阶段被跳过并记录 WARN
+3. `@GXPermission` 所在类型必须标注 `@GXPermissionCtl`，且权限采集监听器仅在 `dev`/`local`/`test` Profile 下生效
+4. 确保方法是通过Spring代理调用的，而不是内部调用
 
 ## 7. 参考资料
 

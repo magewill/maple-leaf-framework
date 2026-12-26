@@ -14,9 +14,12 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Pointcut;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.core.Ordered;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.stereotype.Component;
 
+import java.lang.reflect.Method;
 import java.util.Objects;
 
 @Component
@@ -49,8 +52,9 @@ public class GXBusinessLogAspect implements Ordered {
         try {
             Object target = proceedingJoinPoint.getTarget();
             MethodSignature signature = (MethodSignature) proceedingJoinPoint.getSignature();
-            GXBusinessLog clazzAnnotation = target.getClass().getAnnotation(GXBusinessLog.class);
-            GXBusinessLog methodAnnotation = signature.getMethod().getAnnotation(GXBusinessLog.class);
+            Class<?> targetClass = resolveTargetClass(target, signature);
+            GXBusinessLog clazzAnnotation = AnnotatedElementUtils.findMergedAnnotation(targetClass, GXBusinessLog.class);
+            GXBusinessLog methodAnnotation = findMethodAnnotation(signature.getMethod(), targetClass);
 
             GXBusinessLogDto businessLogDto = new GXBusinessLogDto();
 
@@ -65,7 +69,7 @@ public class GXBusinessLogAspect implements Ordered {
             businessLogDto.setBusinessName(name);
             businessLogDto.setBusinessDescription(description);
 
-            String className = target.getClass().getName();
+            String className = targetClass.getName();
             String methodName = signature.getName();
             businessLogDto.setMethodName(className + "." + methodName + "()");
 
@@ -91,6 +95,29 @@ public class GXBusinessLogAspect implements Ordered {
         } catch (Exception e) {
             log.error("Failed to save business log: {}", e.getMessage(), e);
         }
+    }
+
+    private Class<?> resolveTargetClass(Object target, MethodSignature signature) {
+        if (Objects.nonNull(target)) {
+            Class<?> targetClass = AopUtils.getTargetClass(target);
+            if (Objects.nonNull(targetClass)) {
+                return targetClass;
+            }
+        }
+        Method method = signature.getMethod();
+        return Objects.nonNull(method) ? method.getDeclaringClass() : Object.class;
+    }
+
+    private GXBusinessLog findMethodAnnotation(Method method, Class<?> targetClass) {
+        if (Objects.isNull(method)) {
+            return null;
+        }
+        Method specificMethod = AopUtils.getMostSpecificMethod(method, targetClass);
+        GXBusinessLog annotation = AnnotatedElementUtils.findMergedAnnotation(specificMethod, GXBusinessLog.class);
+        if (Objects.nonNull(annotation)) {
+            return annotation;
+        }
+        return AnnotatedElementUtils.findMergedAnnotation(method, GXBusinessLog.class);
     }
 
     private String toJson(Object value) {

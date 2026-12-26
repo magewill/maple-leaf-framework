@@ -37,7 +37,7 @@
 5. 配置类应保持可读、可覆盖、可观测，避免硬编码环境值。
 6. 禁止提交真实密钥、令牌、生产地址或密码。
 
-### 已知边界与取舍（2026-12-25 更新）
+### 已知边界与取舍（2026-12-26 更新）
 
 以下为不易从代码或手册直接看出、且容易踩坑的现状与刻意取舍；一般行为与配置以 `docs/leaf-base-framework开发手册.md` 为准。新增代码不得假设相反的行为；修复或变更落地后须同步本节，并在 `../specs/005-framework` 记录。
 
@@ -49,6 +49,10 @@
 6. 上传服务无实例状态：`getStoragePath()` 返回配置的存储根目录，`deleteFile` 以根目录为基准解析（子目录文件需传入 `dir/name` 形式的相对路径）。
 7. `GXAuthCodeUtils` 为 Discuz authcode 风格 RC4 + MD5 对称编码：过期时间不参与签名（RC4 可延展，过期令牌可被续期），`keyC` 仅 4 位且高频签发存在密钥流复用风险；无状态令牌不得仅依赖其内嵌过期时间，需服务端存储（如 SSO 缓存 TTL）兜底；换算法或格式须版本化迁移（见 `../specs/013-sso/research.md` D-01）。
 8. `GXValidateCallRemoteServiceValidator` 在 Hibernate Validator 首次校验时懒初始化并解析 `service` Bean；Bean 无法解析时在首次校验抛 `ValidationException`（cause 为固定消息 `Remote validate service is unavailable` 的 `GXBusinessException`），缺失类型仅记服务端 ERROR 日志；`isValid` 抛出的三类框架异常同样会被 HV 包装为 `ValidationException`，由 `GXExceptionHandler` 从 cause 链解包并返回原 `code/msg/data`；其他异常包装为固定消息 `Remote validate service failed`；被校验值为 `null` 时直接通过，拒绝空值需叠加 `@NotNull` 等约束。
+9. 注解行为边界：`GXBusinessLogAspect` 从最具体目标方法解析注解（支持 JDK/CGLIB 代理与组合注解）；`GXApplicationStartedListener` 跳过权限码/权限名称为空白，或回退后模块编码/模块名称为空白的权限项并记录 WARN；`GXSensitiveField.decryAlgorithm()` 默认值为 `decryptAlgorithm`（与 `GXSensitiveFieldDeEncryptService` 方法名一致）；`@GXBusinessLog`/`@GXStopWatch` 日志不会自动脱敏入参或返回值。
+10. `GXValidateRequestParamAspect` 仅拦截方法上的 `@GetMapping`（不区分目标类型、不覆盖其他映射注解、不校验返回值、仅默认分组）；优先复用容器 `Validator` Bean，缺失时回退默认 Bean Validation 工厂并 WARN，关闭时只关闭自建工厂；校验失败的 `data` 对同一属性路径多条消息以 `"; "` 拼接并替换 `{fieldName}`，debug 日志只记录消息模板，但响应消息仍来自约束模板（模板使用 `${validatedValue}` 时仍可能回显入参）。
+11. `GXDataSourceConstant.CONDITION_FUNCTION` 仅暴露类加载时构建的只读映射，`put`/`clear` 等修改抛 `UnsupportedOperationException`，不支持运行时注册自定义操作符；`getFunction(op)` 未命中返回 `null`，`GXCommonUtils.convertTableConditionToConditionExp` 对未注册操作符抛 `GXBusinessException`。数值比较操作符（`EQ`/`NOT_EQ`/`LT`/`LE`/`GT`/`GE`）保留小数精度（`Double`/`BigDecimal` 不再截断为 `Long`），可精确转为整数的值统一归一化为 `Long`。
+12. 源码默认密钥仅用于开发/兼容：`GXTokenConstant.TOKEN_SECRET_KEY` 在 `prod` profile 未覆盖时由 SSO 启动校验拒绝，`USER_TOKEN_SECRET_KEY` 仍是 `GXCurrentRequestContextUtils.getLoginFieldFromToken` 的缺省回退；`GXCommonUtils.encryptedData`/`decryptedData` 将调用方 key 与 `GXCommonConstant.COMMON_ENCRYPT_KEY` 拼接后交给 `GXAuthCodeUtils`，`GXBusinessServiceImpl.encryptedPhoneNumber` 使用 `expiry=0`（永不过期），二者只能视为混淆而非安全加密，存量密文迁移需版本化方案。
 
 ## 测试要求
 

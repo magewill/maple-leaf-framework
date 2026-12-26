@@ -186,6 +186,30 @@ class GXApplicationStartedListenerTest {
         mockedEventPublisher.verify(() -> GXEventPublisherUtils.publishEvent(any()), times(1));
     }
 
+    @Test
+    @DisplayName("跳过权限码或权限名称为空白的权限声明")
+    void shouldSkipPermissionsWithBlankRequiredAttributes() {
+        when(mockBeanFactory.getBeansWithAnnotation(GXPermissionCtl.class))
+                .thenReturn(Map.of("invalidController", new InvalidPermissionController()));
+
+        listener.onApplicationEvent(mockEvent);
+
+        Map<String, GXBasePermissionInnerDto> permissions = captureSinglePublishedPermissionMap("invalidController");
+        assertEquals(1, permissions.size());
+        assertTrue(permissions.containsKey("valid:code"));
+    }
+
+    @Test
+    @DisplayName("模块编码或模块名称为空白时不发布该 Bean 的权限事件")
+    void shouldNotPublishPermissionsWithBlankModuleAttributes() {
+        when(mockBeanFactory.getBeansWithAnnotation(GXPermissionCtl.class))
+                .thenReturn(Map.of("blankModuleController", new BlankModuleController()));
+
+        listener.onApplicationEvent(mockEvent);
+
+        mockedEventPublisher.verify(() -> GXEventPublisherUtils.publishEvent(any()), never());
+    }
+
     private Map<String, GXBasePermissionInnerDto> captureSinglePublishedPermissionMap(String beanName) {
         ArgumentCaptor<GXPermissionEvent> eventCaptor = ArgumentCaptor.forClass(GXPermissionEvent.class);
         mockedEventPublisher.verify(() -> GXEventPublisherUtils.publishEvent(eventCaptor.capture()));
@@ -244,6 +268,28 @@ class GXApplicationStartedListenerTest {
     static class InterfacePermissionController implements InterfacePermissionApi {
         @Override
         public void sync() {
+        }
+    }
+
+    @GXPermissionCtl(moduleCode = "module", moduleName = "Module")
+    static class InvalidPermissionController {
+        @GXPermission(permissionCode = "valid:code", permissionName = "Valid Permission")
+        public void valid() {
+        }
+
+        @GXPermission(permissionCode = " ", permissionName = "Blank Code")
+        public void blankCode() {
+        }
+
+        @GXPermission(permissionCode = "blank:name", permissionName = "")
+        public void blankName() {
+        }
+    }
+
+    @GXPermissionCtl(moduleCode = " ", moduleName = " ")
+    static class BlankModuleController {
+        @GXPermission(permissionCode = "valid:code", permissionName = "Valid Permission")
+        public void valid() {
         }
     }
 }

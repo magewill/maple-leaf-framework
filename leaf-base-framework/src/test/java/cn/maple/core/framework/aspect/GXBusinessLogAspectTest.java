@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -93,6 +94,49 @@ class GXBusinessLogAspectTest {
         assertEquals("class level", captor.getValue().getBusinessDescription());
     }
 
+    @Test
+    void shouldResolveMethodAnnotationDeclaredOnTargetWhenUsingJdkProxy() {
+        JdkBusinessTarget target = new JdkBusinessTarget();
+        AspectJProxyFactory proxyFactory = new AspectJProxyFactory(target);
+        proxyFactory.setProxyTargetClass(false);
+        proxyFactory.addAspect(new GXBusinessLogAspect());
+        JdkBusinessApi proxy = proxyFactory.getProxy();
+
+        GXBusinessLogDto dto = invokeProxyAndCaptureLog(() -> proxy.create("alpha"));
+
+        assertEquals("jdk-create", dto.getBusinessName());
+        assertEquals("jdk create item", dto.getBusinessDescription());
+    }
+
+    @Test
+    void shouldResolveMethodAnnotationDeclaredOnTargetWhenUsingCglibProxy() {
+        CglibBusinessTarget target = new CglibBusinessTarget();
+        AspectJProxyFactory proxyFactory = new AspectJProxyFactory(target);
+        proxyFactory.setProxyTargetClass(true);
+        proxyFactory.addAspect(new GXBusinessLogAspect());
+        CglibBusinessTarget proxy = proxyFactory.getProxy();
+
+        GXBusinessLogDto dto = invokeProxyAndCaptureLog(proxy::run);
+
+        assertEquals("cglib-run", dto.getBusinessName());
+        assertEquals("cglib run item", dto.getBusinessDescription());
+    }
+
+    private GXBusinessLogDto invokeProxyAndCaptureLog(java.util.function.Supplier<String> invocation) {
+        GXBusinessLogService businessLogService = mock(GXBusinessLogService.class);
+        try (MockedStatic<GXSpringContextUtils> springContext = Mockito.mockStatic(GXSpringContextUtils.class);
+             MockedStatic<GXCurrentRequestContextUtils> requestContext = Mockito.mockStatic(GXCurrentRequestContextUtils.class)) {
+            springContext.when(() -> GXSpringContextUtils.getBean(GXBusinessLogService.class)).thenReturn(businessLogService);
+            requestContext.when(GXCurrentRequestContextUtils::getClientIP).thenReturn("127.0.0.1");
+
+            assertEquals("alpha", invocation.get());
+        }
+
+        ArgumentCaptor<GXBusinessLogDto> captor = ArgumentCaptor.forClass(GXBusinessLogDto.class);
+        verify(businessLogService).saveBusinessLog(captor.capture());
+        return captor.getValue();
+    }
+
     private ProceedingJoinPoint point(Object target, Method method, Object[] args) {
         ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
         MethodSignature signature = mock(MethodSignature.class);
@@ -115,6 +159,25 @@ class GXBusinessLogAspectTest {
     static class ClassLevelTarget {
         public String run() {
             return "done";
+        }
+    }
+
+    interface JdkBusinessApi {
+        String create(String name);
+    }
+
+    static class JdkBusinessTarget implements JdkBusinessApi {
+        @Override
+        @GXBusinessLog(name = "jdk-create", description = "jdk create item")
+        public String create(String name) {
+            return "alpha";
+        }
+    }
+
+    static class CglibBusinessTarget {
+        @GXBusinessLog(name = "cglib-run", description = "cglib run item")
+        public String run() {
+            return "alpha";
         }
     }
 }

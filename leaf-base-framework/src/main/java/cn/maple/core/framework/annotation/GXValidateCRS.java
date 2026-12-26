@@ -32,6 +32,10 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
  * {@code ValidationException}（cause 保留原异常），随后由 {@code GXExceptionHandler} 从 cause 链解包并返回
  * 原 {@code code/msg/data}。其他异常在服务端记录日志后包装为固定 ASCII 消息
  * {@code Remote validate service failed} 的 {@link GXBusinessException}（保留 cause），不回显原始异常消息。</p>
+ *
+ * <p>{@code @Target} 包含 {@link ElementType#ANNOTATION_TYPE} 以支持组合注解声明；将本注解作为元注解
+ * 使用时，组合注解是否成为生效约束取决于其自身的 {@code @Constraint} 声明以及
+ * {@code service}、{@code message}、{@code groups}、{@code payload} 属性转发。</p>
  */
 @Target({ElementType.METHOD, ElementType.FIELD, ElementType.ANNOTATION_TYPE})
 @Retention(RUNTIME)

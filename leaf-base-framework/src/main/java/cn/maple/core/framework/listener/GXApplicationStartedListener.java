@@ -162,15 +162,25 @@ public class GXApplicationStartedListener implements ApplicationListener<Applica
             }
             String permissionModuleCode = permissionAction.moduleCode();
             String permissionModuleName = permissionAction.moduleName();
-            if (CharSequenceUtil.isEmpty(permissionModuleCode)) {
+            if (CharSequenceUtil.isBlank(permissionModuleCode)) {
                 permissionModuleCode = moduleCode;
             }
-            if (CharSequenceUtil.isEmpty(permissionModuleName)) {
+            if (CharSequenceUtil.isBlank(permissionModuleName)) {
                 permissionModuleName = moduleName;
             }
+            String permissionCode = permissionAction.permissionCode();
+            String permissionName = permissionAction.permissionName();
+            if (CharSequenceUtil.isBlank(permissionCode) || CharSequenceUtil.isBlank(permissionName)) {
+                log.warn("Skip permission with blank code or name: method={}", method.getName());
+                return null;
+            }
+            if (CharSequenceUtil.isBlank(permissionModuleCode) || CharSequenceUtil.isBlank(permissionModuleName)) {
+                log.warn("Skip permission with blank module code or name: method={}", method.getName());
+                return null;
+            }
             return GXBasePermissionInnerDto.builder()
-                    .permissionCode(permissionAction.permissionCode())
-                    .permissionName(permissionAction.permissionName())
+                    .permissionCode(permissionCode)
+                    .permissionName(permissionName)
                     .moduleName(permissionModuleName)
                     .moduleCode(permissionModuleCode)
                     .build();
