@@ -10,12 +10,18 @@ public class GXLoggerUtils {
         throw new AssertionError("Utility class, cannot be instantiated");
     }
 
+    /**
+     * 记录 INFO 日志。末尾参数为 {@link Throwable} 时按异常堆栈记录，不再占用 {@code detail} 占位符。
+     */
     public static void logInfo(Logger logger, String desc, Object... data) {
-        log(logger, LogLevel.INFO, desc, null, data);
+        log(logger, LogLevel.INFO, desc, getLastThrowable(data), removeLastThrowable(data));
     }
 
+    /**
+     * 记录 DEBUG 日志。末尾参数为 {@link Throwable} 时按异常堆栈记录，不再占用 {@code detail} 占位符。
+     */
     public static void logDebug(Logger logger, String desc, Object... data) {
-        log(logger, LogLevel.DEBUG, desc, null, data);
+        log(logger, LogLevel.DEBUG, desc, getLastThrowable(data), removeLastThrowable(data));
     }
 
     public static void logError(Logger logger, String desc, Object... data) {
@@ -27,8 +33,11 @@ public class GXLoggerUtils {
         log(logger, LogLevel.ERROR, desc, throwable, data);
     }
 
+    /**
+     * 记录 WARN 日志。末尾参数为 {@link Throwable} 时按异常堆栈记录，不再占用 {@code detail} 占位符。
+     */
     public static void logWarn(Logger logger, String desc, Object... data) {
-        log(logger, LogLevel.WARN, desc, null, data);
+        log(logger, LogLevel.WARN, desc, getLastThrowable(data), removeLastThrowable(data));
     }
 
     public static void logError(Logger logger, Throwable t) {

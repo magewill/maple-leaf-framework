@@ -64,6 +64,7 @@
 21. `web.config.GXWebMvcConfigurer`：拦截器通过容器 `ApplicationContext` 获取 Bean（不依赖 `GXApplicationContextAware`/静态单例）；未标注 `@Order`/`Ordered` 的拦截器按 Bean 名称排在已标注者之后，同一实例多 Bean 名只注册一次；拦截器不支持 include/exclude 路径配置。
 22. `web.config.GXHandlerMethodArgumentResolverConfigurer`：自定义 `GXCustomerHandlerMethodArgumentResolver` 注册到 `RequestMappingHandlerAdapter` 现有解析器列表最前面（先于 Spring 内置解析器），按 `@Order`/`Ordered`/Bean 名称排序并按实例去重；无自定义 Bean 时不替换现有列表；缺少 `RequestMappingHandlerAdapter` Bean 时启动失败。
 23. `web.interceptor`：`GXTraceIdInterceptor` 只写响应头（TraceId 请求属性优先，缺省取 MDC，缺失时写空串），MDC 初始化与清理由 `GXBaseRequestLoggingFilter` 负责；`GXVerifyDeployEnvironmentInterceptor` 开启后环境不一致返回 HTTP 403 与固定 ASCII 消息 `Deploy environment mismatch` 的 JSON 错误体（不再写 `Allow` 头）；未标注 `@Order` 的拦截器排在 `@Order` 拦截器之后。
+24. `util` 工具边界（2026-12-26）：`GXSignatureUtils` 日志只记参与签名字段数，不输出签名原文/密钥；`key` 按原值参与签名（仅空白校验时 trim），`value` 去首尾空白，MD5 仅兼容既有协议；`GXCacheKeysUtils` 在 `cache-key.keys` 缺失/为空/含 `null` 项（或含 `null` 前缀项）时回退 `maple:default:<key>`；`GXCookieHelperUtil` 通过容器 `addCookie` 下发 HttpOnly Cookie，拒绝 `name/value/domain/path` 含 CR/LF/NUL，`clearCookieByName(response, cookieName)` 仅对未限定 domain/path 的 Cookie 生效；`GXManticoreClient` 非 2xx 响应仍原样返回响应体（既有契约，有测试断言），连接/IO 传输错误（`IORuntimeException`）按重试策略重试，退避休眠被中断时终止重试并抛 `GXManticoreException`；`GXManticoreUtils.parseJson` 仅当 `Content-Type` 含 json 且响应体为合法 JSON 对象时解析，否则返回 `null`；`GXLoggerUtils` 四个级别统一将末尾 `Throwable` 作为异常堆栈输出；`GXValidatorUtils` 每次校验实时查找容器 `Validator` Bean（不缓存）；`util`/`cglib`/`manticore` 三个 `package-info` 仍为 `@NullUnmarked`（`@NullMarked` 迁移待专项批次）。
 
 ## 测试要求
 

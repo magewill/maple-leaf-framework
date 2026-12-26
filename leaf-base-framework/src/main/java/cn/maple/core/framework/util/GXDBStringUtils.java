@@ -364,6 +364,10 @@ public class GXDBStringUtils {
         return escapeSql(jsonStr);
     }
 
+    /**
+     * 生成占位符与参数列表；与 {@link #prepareBatchParameterizedQuery(List)} 不同，本方法不会对参数值做注入特征扫描，
+     * 调用方应通过 {@code PreparedStatement} 绑定参数（批次接口会拒绝命中注入特征的字符串参数）。
+     */
     public static Object[] prepareParameterizedQuery(List<Object> values) {
         if (values == null || values.isEmpty()) {
             return new Object[]{"()", new ArrayList<>()};
@@ -449,7 +453,7 @@ public class GXDBStringUtils {
         String escapedValue = escapeSqlForLike(value);
         String likePattern;
 
-        switch (matchType.toLowerCase()) {
+        switch (matchType.toLowerCase(Locale.ROOT)) {
             case "start" -> likePattern = escapedValue + "%";
             case "end" -> likePattern = "%" + escapedValue;
             case "anywhere" -> likePattern = "%" + escapedValue + "%";

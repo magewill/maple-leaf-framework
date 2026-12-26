@@ -29,7 +29,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.1.2 缓存工具类
 
-- `GXCacheKeysUtils`：缓存键工具类，用于统一管理系统中使用的缓存键。它通过从配置文件 (`cache-key.yml`) 加载缓存键前缀，实现了缓存键的集中管理和动态配置，有效避免了缓存键冲突和硬编码问题。内部使用 `ConcurrentHashMap` 缓存已解析的前缀以提高性能。
+- `GXCacheKeysUtils`：缓存键工具类，用于统一管理系统中使用的缓存键。它通过从配置文件 (`cache-key.yml`) 加载缓存键前缀，实现了缓存键的集中管理和动态配置，有效避免了缓存键冲突和硬编码问题。内部使用 `ConcurrentHashMap` 缓存已解析的前缀以提高性能；`cache-key.keys` 缺失、为空或含 `null` 配置项时统一回退 `maple:default:<key>`（空白 key 为 `maple:default:key`）。
 - `GXCaffeineCacheUtils`：基于Caffeine的本地缓存工具类，封装了对Caffeine缓存的常用操作，如获取、设置、删除缓存等。
 
 #### 3.1.3 上下文工具类
@@ -41,7 +41,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.1.4 安全工具类
 
-- `GXSignatureUtils`：签名工具类，用于生成和验证签名
+- `GXSignatureUtils`：签名工具类，用于生成请求签名（字段按字典序拼接为 `k=v&...&maple_sign_key=<key>` 后取 MD5 大写十六进制，`sign` 字段与空白值不参与，值去除首尾空白而 `key` 按原值参与）；日志只输出字段数量，不打印签名原文或密钥。
 - `GXAuthCodeUtils`：认证码工具类
 - `GXTokenManagerUtils`：Token管理工具类
 - `GXDBStringEscapeUtils`：数据库字符串转义工具类，防止SQL注入
@@ -49,8 +49,8 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 #### 3.1.5 其他工具类
 
 - `GXEventPublisherUtils`：事件发布工具类，用于发布应用事件
-- `GXLoggerUtils`：日志工具类，提供统一的日志记录方法
-- `GXCookieHelperUtil`：Cookie辅助工具类
+- `GXLoggerUtils`：日志工具类，提供统一的日志记录方法；INFO/DEBUG/WARN/ERROR 四个级别均将末尾 `Throwable` 参数按异常堆栈输出，不占用 `detail` 占位符。
+- `GXCookieHelperUtil`：Cookie辅助工具类。HttpOnly Cookie 通过容器 `addCookie` 下发，拒绝 `name/value/domain/path` 含 CR/LF/NUL 控制字符；不带 `domain/path` 的 `clearCookieByName(response, cookieName)` 仅对未限定 domain/path 的 Cookie 生效，自定义 path/domain 的 Cookie 需使用带 domain/path 的重载。
 - `GXSpELToolUtils`：Spring表达式语言工具类
 - `GXConcurrentToolsUtils`：并发工具类
 

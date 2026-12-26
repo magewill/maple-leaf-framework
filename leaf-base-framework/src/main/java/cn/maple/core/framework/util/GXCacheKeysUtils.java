@@ -50,7 +50,7 @@ public class GXCacheKeysUtils {
 
     public String getCacheKey(String configName, String key) {
         if (CharSequenceUtil.isEmpty(configName)) {
-            log.warn("配置名称为空，使用默认前缀");
+            log.warn("Config name is blank, using default cache prefix");
             return getDefaultCacheKey(key);
         }
 
@@ -61,16 +61,23 @@ public class GXCacheKeysUtils {
 
         CacheKeysProperties cacheKeysProperties = GXSpringContextUtils.getBean(CacheKeysProperties.class);
         if (Objects.isNull(cacheKeysProperties)) {
-            log.debug("未配置缓存键列表，使用默认前缀");
+            log.debug("Cache key properties are not configured, using default prefix");
             return getDefaultCacheKey(key);
         }
 
         final List<Map<String, String>> list = cacheKeysProperties.getKeys();
+        if (list == null || list.isEmpty()) {
+            log.debug("Cache key list is not configured, using default prefix");
+            return getDefaultCacheKey(key);
+        }
         if (log.isDebugEnabled()) {
-            log.debug("缓存键配置: {}", list);
+            log.debug("Configured cache keys: {}", list);
         }
 
         for (Map<String, String> map : list) {
+            if (map == null) {
+                continue;
+            }
             final String prefix = map.get(configName);
             if (CharSequenceUtil.isNotEmpty(prefix)) {
                 PREFIX_CACHE.put(configName, prefix);

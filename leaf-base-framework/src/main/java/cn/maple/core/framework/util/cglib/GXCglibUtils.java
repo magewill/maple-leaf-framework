@@ -3,6 +3,7 @@ package cn.maple.core.framework.util.cglib;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.util.ReflectUtil;
 import cn.maple.core.framework.convert.GXCGLibDataConvert;
+import cn.maple.core.framework.exception.GXConvertException;
 import org.springframework.cglib.beans.BeanCopier;
 import org.springframework.cglib.beans.BeanMap;
 import org.springframework.cglib.core.Converter;
@@ -296,7 +297,7 @@ public class GXCglibUtils {
     private static <T> T newInstance(final Class<T> targetClass) {
         final T instance = ReflectUtil.newInstanceIfPossible(targetClass);
         if (instance == null) {
-            throw new RuntimeException("Cannot instantiate target class: " + targetClass.getName());
+            throw new GXConvertException("Cannot instantiate target class: " + targetClass.getName());
         }
         return instance;
     }

@@ -51,6 +51,10 @@ public class GXCookieHelperUtil {
         return null;
     }
 
+    /**
+     * 按名称清理 Cookie。未指定 domain/path 时仅对未限定 domain/path（或路径与当前请求匹配）的 Cookie 生效；
+     * 写入时使用了自定义 path/domain 的 Cookie 请使用带 domain/path 的重载。
+     */
     public static void clearCookieByName(HttpServletResponse response, String cookieName) {
         if (response == null) {
             log.warn("Cannot clear cookie: response is null");
@@ -60,6 +64,7 @@ public class GXCookieHelperUtil {
             log.warn("Cannot clear cookie: cookieName is empty");
             return;
         }
+        validateNoHeaderInjection(cookieName, "Cookie name");
         Cookie cookie = new Cookie(cookieName, "");
         cookie.setMaxAge(CLEAR_IMMEDIATELY_REMOVE);
         response.addCookie(cookie);
@@ -67,12 +72,19 @@ public class GXCookieHelperUtil {
 
     public static void clearAllCookie(HttpServletRequest request, HttpServletResponse response, String domain,
                                       String path) {
+        if (request == null || response == null) {
+            log.warn("Cannot clear cookies: request or response is null");
+            return;
+        }
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             log.debug("No cookies found in request");
             return;
         }
         for (Cookie cookie : cookies) {
+            if (cookie == null) {
+                continue;
+            }
             clearCookie(response, cookie.getName(), domain, path);
         }
         log.debug("clearAllCookie in domain {}", domain);
@@ -98,6 +110,9 @@ public class GXCookieHelperUtil {
     private static boolean clearCookie(HttpServletResponse response, String cookieName, String domain, String path) {
         boolean result = false;
         try {
+            validateNoHeaderInjection(cookieName, "Cookie name");
+            validateNoHeaderInjection(domain, "Cookie domain");
+            validateNoHeaderInjection(path, "Cookie path");
             Cookie cookie = new Cookie(cookieName, "");
             cookie.setMaxAge(CLEAR_IMMEDIATELY_REMOVE);
             if (CharSequenceUtil.isNotEmpty(domain)) {
@@ -126,6 +141,10 @@ public class GXCookieHelperUtil {
             log.warn("Cannot add cookie: path is null");
             return;
         }
+        validateNoHeaderInjection(name, "Cookie name");
+        validateNoHeaderInjection(value, "Cookie value");
+        validateNoHeaderInjection(domain, "Cookie domain");
+        validateNoHeaderInjection(path, "Cookie path");
 
         Cookie cookie = new Cookie(name, value != null ? value : "");
         if (CharSequenceUtil.isNotEmpty(domain)) {
@@ -135,7 +154,7 @@ public class GXCookieHelperUtil {
         cookie.setMaxAge(maxAge);
 
         if (secured) {
-            cookie.setSecure(secured);
+            cookie.setSecure(true);
         }
 
         if (httpOnly) {
@@ -145,34 +164,31 @@ public class GXCookieHelperUtil {
         }
     }
 
+    /**
+     * 下发 HttpOnly Cookie。通过容器 {@code addCookie} 输出，由容器负责属性编码与值校验，避免手工拼接响应头。
+     */
     public static void addHttpOnlyCookie(HttpServletResponse response, Cookie cookie) {
         if (cookie == null || response == null) {
             log.warn("Cannot add HttpOnly cookie: cookie or response is null");
             return;
         }
-        String cookieName = cookie.getName();
-        String cookieValue = cookie.getValue();
-        int maxAge = cookie.getMaxAge();
-        String path = cookie.getPath();
-        String domain = cookie.getDomain();
-        boolean isSecure = cookie.getSecure();
+        validateNoHeaderInjection(cookie.getName(), "Cookie name");
+        validateNoHeaderInjection(cookie.getValue(), "Cookie value");
+        validateNoHeaderInjection(cookie.getDomain(), "Cookie domain");
+        validateNoHeaderInjection(cookie.getPath(), "Cookie path");
+        cookie.setHttpOnly(true);
+        response.addCookie(cookie);
+    }
 
-        StringBuilder sf = new StringBuilder(128);
-        sf.append(cookieName).append("=").append(cookieValue).append(";");
-        if (maxAge >= 0) {
-            sf.append("Max-Age=").append(maxAge).append(";");
+    private static void validateNoHeaderInjection(String value, String fieldName) {
+        if (value == null) {
+            return;
         }
-        if (domain != null) {
-            sf.append("domain=").append(domain).append(";");
+        for (int i = 0; i < value.length(); i++) {
+            char current = value.charAt(i);
+            if (current == '\r' || current == '\n' || current == 0) {
+                throw new IllegalArgumentException(fieldName + " must not contain control characters");
+            }
         }
-        if (path != null) {
-            sf.append("path=").append(path).append(";");
-        }
-        if (isSecure) {
-            sf.append("secure;HTTPOnly;");
-        } else {
-            sf.append("HTTPOnly;");
-        }
-        response.addHeader("Set-Cookie", sf.toString());
     }
 }

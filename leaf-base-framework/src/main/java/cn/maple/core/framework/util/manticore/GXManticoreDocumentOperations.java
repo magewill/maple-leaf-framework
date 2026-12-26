@@ -259,7 +259,7 @@ public final class GXManticoreDocumentOperations {
                 detail.put("id", idVal);
             } else if (idRequired) {
                 throw new IllegalArgumentException(
-                        "action=" + action + " 需要文档中包含有效的 id 字段: " + idFieldName);
+                        "action=" + action + " requires a non-blank id field: " + idFieldName);
             }
             detail.put("doc", doc);
 

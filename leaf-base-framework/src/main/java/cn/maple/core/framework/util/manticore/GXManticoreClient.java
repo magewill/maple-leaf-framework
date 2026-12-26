@@ -1,8 +1,8 @@
 package cn.maple.core.framework.util.manticore;
 
+import cn.hutool.core.io.IORuntimeException;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.http.Header;
-import cn.hutool.http.HttpException;
 import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 import cn.hutool.json.JSONUtil;
@@ -143,12 +143,14 @@ public final class GXManticoreClient {
 
                 response = request.execute();
                 return response.body();
-            } catch (HttpException e) {
+            } catch (IORuntimeException e) {
                 attempt++;
                 if (attempt > localRetryPolicy.maxRetries()) {
                     throw new GXManticoreException(StrUtil.format("Manticore transport error: {}", e.getMessage()), "");
                 }
-                sleepQuietly(localRetryPolicy.backoffMs() * attempt);
+                if (!sleepQuietly(localRetryPolicy.backoffMs() * attempt)) {
+                    throw new GXManticoreException("Manticore request interrupted during retry backoff", "");
+                }
             } finally {
                 if (response != null) {
                     response.close();
@@ -206,14 +208,19 @@ public final class GXManticoreClient {
         }
     }
 
-    void sleepQuietly(long ms) {
+    /**
+     * 退避休眠；返回 {@code false} 表示休眠期间被中断（中断状态已恢复），调用方应终止后续重试。
+     */
+    boolean sleepQuietly(long ms) {
         if (ms <= 0) {
-            return;
+            return true;
         }
         try {
             Thread.sleep(ms);
+            return true;
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 

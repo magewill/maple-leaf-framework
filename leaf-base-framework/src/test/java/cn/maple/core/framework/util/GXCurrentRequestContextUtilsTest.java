@@ -13,10 +13,10 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Field;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -145,6 +145,16 @@ class GXCurrentRequestContextUtilsTest {
     }
 
     @Test
+    void tokenExistsTreatsBlankHeaderAsAbsent() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader(GXTokenConstant.TOKEN_NAME, "   ");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        assertFalse(GXCurrentRequestContextUtils.tokenExists());
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
     void rateLimiterIsSafeForConcurrentCalls() throws Exception {
         int taskCount = 64;
         ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
@@ -225,8 +235,8 @@ class GXCurrentRequestContextUtilsTest {
 
         Field field = GXCurrentRequestContextUtils.class.getDeclaredField("REQUEST_TIMESTAMPS");
         field.setAccessible(true);
-        Cache<String, ConcurrentLinkedDeque<Long>> cache = (Cache<String, ConcurrentLinkedDeque<Long>>) field.get(null);
-        ConcurrentLinkedDeque<Long> timestamps = cache.getIfPresent(clientId);
+        Cache<String, ArrayDeque<Long>> cache = (Cache<String, ArrayDeque<Long>>) field.get(null);
+        ArrayDeque<Long> timestamps = cache.getIfPresent(clientId);
 
         assertTrue(timestamps != null && timestamps.size() <= 1000,
                 "Timestamp queue must stay bounded, was " + (timestamps == null ? "null" : timestamps.size()));

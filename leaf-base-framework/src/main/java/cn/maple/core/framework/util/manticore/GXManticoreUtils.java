@@ -80,7 +80,7 @@ public class GXManticoreUtils {
                 }
             }
         } catch (Exception e) {
-            throw new GXBusinessException("Manticore返回的数据格式有误!", e);
+            throw new GXBusinessException("Invalid Manticore response format", e);
         }
 
         return buckets;
@@ -124,7 +124,7 @@ public class GXManticoreUtils {
                 list.add(row);
             }
         } catch (Exception e) {
-            throw new GXBusinessException("Manticore返回的数据格式有误!", e);
+            throw new GXBusinessException("Invalid Manticore response format", e);
         }
         return list;
     }
@@ -205,21 +205,26 @@ public class GXManticoreUtils {
         }
     }
 
+    /**
+     * 解析 /search 响应。仅当响应 Content-Type 声明 JSON 且响应体为 JSON 时解析，否则返回 {@code null}；
+     * 解析失败或响应体不是 JSON 对象时返回 {@code null}。
+     */
     public static Dict parseJson(String responseContentType, String body) {
         if (StrUtil.isBlank(body)) {
             return null;
         }
-        if (!StrUtil.containsIgnoreCase(responseContentType, "json") && JSONUtil.isTypeJSON(body)) {
+        if (!StrUtil.containsIgnoreCase(responseContentType, "json") || !JSONUtil.isTypeJSON(body)) {
             return null;
         }
-        Dict searchResult = JSONUtil.toBean(body, Dict.class);
-        if (searchResult == null) {
+        try {
+            JSONObject parsed = JSONUtil.parseObj(body);
+            boolean timedOut = parsed.getBool("timed_out", false);
+            List<Map<String, Object>> records = GXManticoreUtils.extractHits(body);
+            long total = GXManticoreUtils.extractTotal(body);
+            return Dict.create().set("timedOut", timedOut).set("total", total).set("records", records);
+        } catch (Exception e) {
             return null;
         }
-        boolean timedOut = searchResult.getBool("timed_out");
-        List<Map<String, Object>> records = GXManticoreUtils.extractHits(body);
-        long total = GXManticoreUtils.extractTotal(body);
-        return Dict.create().set("timedOut", timedOut).set("total", total).set("records", records);
     }
 
     private static void addRows(JSONArray data, List<Map<String, Object>> rows) {

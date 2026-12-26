@@ -25,7 +25,6 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -69,7 +68,7 @@ public class GXCurrentRequestContextUtils {
      * {@code clientId} comes from request input, so an unbounded map would let callers grow
      * the framework's heap for as long as the process lives.</p>
      */
-    private static final Cache<String, ConcurrentLinkedDeque<Long>> REQUEST_TIMESTAMPS = Caffeine.newBuilder()
+    private static final Cache<String, ArrayDeque<Long>> REQUEST_TIMESTAMPS = Caffeine.newBuilder()
             .expireAfterAccess(Duration.ofMillis(RATE_LIMIT_WINDOW_MILLIS))
             .maximumSize(MAX_TRACKED_CLIENTS)
             .build();
@@ -417,7 +416,7 @@ public class GXCurrentRequestContextUtils {
                 return false;
             }
             String header = JakartaServletUtil.getHeader(httpServletRequest, GXTokenConstant.TOKEN_NAME, StandardCharsets.UTF_8);
-            return Objects.nonNull(header);
+            return CharSequenceUtil.isNotBlank(header);
         }
         return false;
     }
@@ -557,14 +556,16 @@ public class GXCurrentRequestContextUtils {
 
         long currentTime = System.currentTimeMillis();
 
-        ConcurrentLinkedDeque<Long> timestamps = REQUEST_TIMESTAMPS.get(clientId, key -> new ConcurrentLinkedDeque<>());
+        ArrayDeque<Long> timestamps = REQUEST_TIMESTAMPS.get(clientId, key -> new ArrayDeque<>());
         long oneMinuteAgo = currentTime - RATE_LIMIT_WINDOW_MILLIS;
         synchronized (timestamps) {
-            timestamps.removeIf(timestamp -> timestamp < oneMinuteAgo);
+            while (!timestamps.isEmpty() && timestamps.peekFirst() < oneMinuteAgo) {
+                timestamps.pollFirst();
+            }
             if (timestamps.size() >= MAX_REQUESTS_PER_MINUTE) {
                 return true;
             }
-            timestamps.add(currentTime);
+            timestamps.addLast(currentTime);
             return false;
         }
     }

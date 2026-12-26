@@ -34,7 +34,7 @@ public final class GXSqlDbTypeResolver {
     }
 
     public static String normalizeDbType(String dbType) {
-        return CharSequenceUtil.isBlank(dbType) ? DEFAULT_DB_TYPE : dbType.toLowerCase(Locale.ROOT);
+        return CharSequenceUtil.isBlank(dbType) ? DEFAULT_DB_TYPE : dbType.trim().toLowerCase(Locale.ROOT);
     }
 
     private static String resolveDbTypeFromDynamicRegistry() {

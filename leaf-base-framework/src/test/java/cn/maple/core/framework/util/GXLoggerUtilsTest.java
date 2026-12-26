@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.MDC;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -108,5 +109,43 @@ class GXLoggerUtilsTest {
         assertTrue(!arguments[0].toString().contains("detail : {},{}"));
         assertEquals("order-1", arguments[1]);
         assertEquals(exception, arguments[2]);
+    }
+
+    @Test
+    void logWarnTreatsTrailingThrowableAsExceptionNotDetail() {
+        Logger logger = mock(Logger.class);
+        RuntimeException exception = new RuntimeException("failed");
+        when(logger.isWarnEnabled()).thenReturn(true);
+
+        GXLoggerUtils.logWarn(logger, "save failed", "order-1", exception);
+
+        Object[] arguments = mockingDetails(logger).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("warn"))
+                .findFirst()
+                .orElseThrow()
+                .getArguments();
+        assertEquals(3, arguments.length);
+        assertTrue(arguments[0].toString().contains("detail : {}"));
+        assertTrue(!arguments[0].toString().contains("detail : {},{}"));
+        assertEquals("order-1", arguments[1]);
+        assertEquals(exception, arguments[2]);
+    }
+
+    @Test
+    void logInfoTreatsTrailingThrowableAsExceptionNotDetail() {
+        Logger logger = mock(Logger.class);
+        RuntimeException exception = new RuntimeException("failed");
+        when(logger.isInfoEnabled()).thenReturn(true);
+
+        GXLoggerUtils.logInfo(logger, "save failed", exception);
+
+        Object[] arguments = mockingDetails(logger).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("info"))
+                .findFirst()
+                .orElseThrow()
+                .getArguments();
+        assertEquals(2, arguments.length);
+        assertFalse(arguments[0].toString().contains("detail :"));
+        assertEquals(exception, arguments[1]);
     }
 }
