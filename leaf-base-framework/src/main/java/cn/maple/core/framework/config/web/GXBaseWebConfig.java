@@ -6,7 +6,14 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.core.Ordered;
 
-@Configuration
+/**
+ * Web 基础过滤器配置。
+ *
+ * <p>无条件注册 {@link GXBaseRequestLoggingFilter}，顺序为
+ * {@link Ordered#HIGHEST_PRECEDENCE} + 5：在 XSS 请求包装（+10）与 CORS（+6）之前解析并下发
+ * TraceId、初始化 MDC，请求结束后恢复请求前的 MDC 快照。</p>
+ */
+@Configuration(proxyBeanMethods = false)
 public class GXBaseWebConfig {
     @Bean
     public GXBaseRequestLoggingFilter requestLoggingFilter() {

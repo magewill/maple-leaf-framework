@@ -67,21 +67,23 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 #### 3.2.7 缓存配置类
 
-- `GXCaffeineCacheConfig`：Caffeine 缓存配置类。负责初始化和配置 `CaffeineCacheManager`。它会读取 `GXCaffeineCacheManagerProperties` 中定义的各个缓存实例的配置信息（如初始容量、过期策略、最大大小等），并注册这些自定义缓存。同时，它也会配置一些默认的缓存实例，并可以设置是否允许动态创建未预定义的缓存。
+- `GXCaffeineCacheConfig`：Caffeine 缓存配置类。负责初始化和配置 `CaffeineCacheManager`：先注册 `GXCaffeineCacheManagerProperties` 中的自定义缓存，再补齐 5 个默认缓存名；管理器固定为静态模式（不动态创建未预定义缓存），`refreshAfterWrite`/`maximumWeight` 不被支持，详见 3.8.7。
 - `GXCaffeineCacheManagerProperties`：Caffeine 缓存管理器配置属性类。通过 `@ConfigurationProperties(prefix = "caffeine")` 从配置文件（如 `caffeine-cache-config.yml`）中加载所有命名缓存的配置。其内部维护一个 `Map<String, GXCaffeineCacheProperties>` 结构，其中键是缓存名称，值是对应缓存的详细配置。
 - `GXCaffeineCacheProperties`：单个 Caffeine 缓存配置属性类。定义了单个缓存实例的具体配置参数，例如：
     - `initialCapacity`：初始缓存空间大小
     - `maximumSize`：缓存的最大条目数
     - `expireAfterAccess`：最后一次访问后经过固定时间过期（秒）
     - `expireAfterWrite`：最后一次写入后经过固定时间过期（秒）
-    - `refreshAfterWrite`：写入后固定时间间隔刷新缓存（秒）
+    - `refreshAfterWrite`：写入后固定时间间隔刷新缓存（秒）；当前配置类不支持（需要 LoadingCache），配置即启动失败
+    - `maximumWeight`：最大权重；当前配置类不支持（需要 weigher），配置即启动失败
     - `weakKeys`：是否使用弱引用键
+    - `weakValues`：是否使用弱引用值（与 `softValues` 互斥）
     - `softValues`：是否使用软引用值
     - `recordStats`：是否开启统计功能
 
 #### 3.2.1 框架注解
 
-- `@GXEnableLeafFramework`：在 Spring Boot 应用主配置类上启用框架组件扫描的注解。其本质等价于 `@ComponentScan("cn.maple")`（排除 Spring Boot 自动配置类），扫描根固定为 `cn.maple`，不提供自定义包属性；`GXFrameworkConfig` 通过 `AutoConfiguration.imports` 自动装配，不由本注解导入，本注解也不设置加载优先级。
+- `@GXEnableLeafFramework`：在 Spring Boot 应用主配置类上启用框架组件扫描的注解。其本质等价于 `@ComponentScan("cn.maple")`（排除 Spring Boot 自动配置类），扫描根固定为 `cn.maple`，不提供自定义包属性；自动配置类（`GXFrameworkConfig`、`GXCachingConfigurerAutoConfiguration`）通过 `AutoConfiguration.imports` 自动装配，不由本注解导入，本注解也不设置加载优先级。
 
 #### 3.2.2 缓存注解
 
@@ -135,80 +137,99 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 #### 3.8.1 `GXAsyncConfig`
 
 - **功能**: `@Async` 默认执行器配置。
-- **描述**: 实现 `AsyncConfigurer` 接口，返回一个启用虚拟线程的 `SimpleAsyncTaskExecutor`（线程名前缀 `maple-async-vt-`）。
+- **描述**: 实现 `AsyncConfigurer` 接口，返回一个启用虚拟线程的 `SimpleAsyncTaskExecutor`（线程名前缀 `maple-async-vt-`）；执行器实例在配置类构造时创建并复用。
 - **主要特性**:
     - 虚拟线程执行任务，不占用平台线程数。
     - 通过 `TaskDecorator` 复用 `GXMdcThreadUtils`，把提交线程的 MDC/TraceId 传播到异步任务，任务结束恢复原上下文。
-    - 异常经 `GXAsyncUncaughtExceptionHandler` 记录并通知。
-- **未提供的能力**: 固定并发上限、队列长度配置、线程池预热与动态扩缩容。`SimpleAsyncTaskExecutor` 不设并发上限，批量提交 `@Async` 任务时并发度随提交量增长，需要限流的场景请自行使用 `GXMdcWrapperThreadPoolTaskExecutor` 或 `GXConcurrentToolsUtils`。
+    - 异步未捕获异常优先委派给容器中的 `GXAsyncExceptionHandler`；容器中不存在该 Bean 时回退到 Spring 的 `SimpleAsyncUncaughtExceptionHandler`（记录方法与参数信息）。
+- **未提供的能力与边界**: 固定并发上限、队列长度配置、线程池预热与动态扩缩容。`SimpleAsyncTaskExecutor` 不设并发上限，批量提交 `@Async` 任务时并发度随提交量增长，需要限流的场景请自行使用 `GXMdcWrapperThreadPoolTaskExecutor` 或 `GXConcurrentToolsUtils`。Spring 只允许容器中存在一个 `AsyncConfigurer`；下游自定义 `AsyncConfigurer` 会与 `GXAsyncConfig` 冲突（抛 `Only one AsyncConfigurer may exist`），需替换或关闭框架默认配置。
 - **使用方法**: 通过 `@EnableAsync` 注解启用异步支持，在需要异步执行的方法上添加 `@Async` 注解即可；无 `maple.framework.async.*` 配置项。
 
 #### 3.8.2 `GXCORSConfig`
 
 - **功能**: 跨域资源共享(CORS)配置。
-- **描述**: 提供Web应用的跨域资源共享(CORS)支持，允许从不同源的客户端安全地访问API。通过配置允许的源、HTTP方法、请求头以及是否允许携带凭证等参数，实现细粒度的跨域访问控制。
-- **安全说明**:
-    - 当 `allowCredentials` 设置为 `true` 时，不允许将 `allowOrigins` 设置为 `*`。
-    - 暴露必要的响应头，确保客户端能够正确处理跨域请求。
-    - 所有配置参数都可通过外部属性文件进行定制。
-- **使用方法**: 通过配置文件 `cors.allow.*` 相关属性进行配置。
+- **配置项**:
+    - `cors.allow.credentials`（默认 `false`）：是否允许携带凭证。
+    - `cors.allow.origins`（默认 `*`）：允许的源，逗号分隔；按精确源匹配或使用 `*`，不支持通配子域名模式。
+    - `cors.allow.methods`（默认 `*`）：允许的 HTTP 方法，逗号分隔。
+    - `cors.allow.headers`（默认 `*`）：允许的请求头，逗号分隔。
+    - `cors.max.age`（默认 `3600`）：预检结果缓存秒数。
+- **主要行为**:
+    - 逗号分隔的源/方法/请求头会去除首尾空白并过滤空白段（`cors.allow.origins=https://a.example.com, https://b.example.com` 可直接使用）。
+    - 当 `cors.allow.credentials=true` 且 `cors.allow.origins` 包含 `*` 时，在启动期抛出 `GXCorsConfigException`（`code=500`）。
+    - 响应始终暴露 `Access-Control-Allow-Headers`、`Access-Control-Expose-Headers`、`Access-Control-Allow-Origin`；开启凭证时追加 `Access-Control-Allow-Credentials`。
+    - `CorsFilter` 通过 `FilterRegistrationBean` 以顺序 `Ordered.HIGHEST_PRECEDENCE + 6` 注册：位于请求日志/TraceId 过滤器（+5）之后、XSS 请求包装过滤器（+10）之前，被拒绝的跨域请求在读取请求体前结束。
+    - 历史边界：`web/config/GXWebMvcConfigurer#addCorsMappings` 仍保留一套默认 `*` 的 MVC CORS 映射，不读取 `cors.allow.*`；实际跨域响应头由本 `CorsFilter` 统一处理。
 
 #### 3.8.3 `GXCommandLineRunner`
 
 - **功能**: 应用启动后任务执行器。
-- **描述**: 实现Spring Boot的 `CommandLineRunner` 接口，用于在应用启动完成后执行一系列初始化任务。它会自动收集所有实现了 `GXCommandLineRunnerService` 接口的Bean，并按顺序执行它们的 `run` 方法。
-- **线程安全**: 任务执行在应用启动线程中串行进行，不存在并发问题。使用 `AtomicInteger` 计数器安全地跟踪任务执行情况。每个任务的异常都被单独捕获和处理，不会影响其他任务的执行。
+- **描述**: 实现 Spring Boot 的 `CommandLineRunner` 接口，收集所有 `GXCommandLineRunnerService` Bean，并在独立虚拟线程中**并行**执行其 `run()` 方法（不保证执行顺序或 Bean 顺序）。
+- **失败与超时语义**:
+    - 单个任务抛出的异常（含 `Error`）会被捕获并计入失败数，输出 ERROR 日志后继续等待其他任务；全部结束后若存在失败仅输出 WARN 日志，**不会阻止应用启动**。
+    - 等待上限为 10 分钟；超时会尝试中断尚未完成的任务并抛出 `GXBusinessException` 使启动失败，不响应中断的任务仍可能在后台继续执行。无 `maple.framework.command-line.*` 配置项。
+    - 通过 `@Order(Integer.MAX_VALUE)` 在其余 `CommandLineRunner` 之后执行。
 - **使用方法**: 创建自定义的启动任务类并实现 `GXCommandLineRunnerService` 接口，框架会自动执行。
 
 #### 3.8.4 `GXFilterConfig`
 
 - **功能**: Web过滤器配置。
-- **描述**: 负责注册和配置应用中使用的各种Servlet过滤器，主要包括XSS防护过滤器、RequestContextFilter、ServletRequestPathFilter 和 CommonsRequestLoggingFilter。
-- **主要特性**:
-    - `GXXssFilter`: XSS防护过滤器，应用于所有请求路径，提供全局防护。优先级设置为最高，确保在其他过滤器之前执行。
-    - `RequestContextFilter`: 用于在子线程中获取上下文对象。可以将当前请求的上下文对象存储在线程本地变量中。
-    - `ServletRequestPathFilter`: 用于在子线程中获取请求路径。可以将当前请求的路径存储在线程本地变量中。
-    - `CommonsRequestLoggingFilter`: 用于记录请求日志，会将请求的详细信息记录到日志中。
+- **描述**: 负责注册和配置应用中使用的各种Servlet过滤器，主要包括XSS防护过滤器、RequestContextFilter、ServletRequestPathFilter 和 CommonsRequestLoggingFilter。开关均使用 `@ConditionalOnProperty`（`enabled` 值按布尔文本大小写不敏感匹配）。
+- **过滤器与顺序**:
+
+| 过滤器 | 配置键（`maple.framework.web.filter.` 前缀） | 默认 | 顺序 | 说明 |
+| --- | --- | --- | --- | --- |
+| `GXXssFilter` | `xss-filter.enabled` | 开启 | `HIGHEST_PRECEDENCE + 10` | `/*`，仅 `DispatcherType.REQUEST`，异步支持 |
+| `RequestContextFilter` | `request-context-filter.enabled` | 关闭 | `-105` | 与 Spring Boot 默认 `OrderedRequestContextFilter` 一致；`request-context-filter.thread-context-inheritable` 默认 `true` |
+| `ServletRequestPathFilter` | `servlet-request-path-filter.enabled` | 关闭 | `HIGHEST_PRECEDENCE + 20` | 解析并缓存请求路径，异步支持 |
+| `CommonsRequestLoggingFilter` | `commons-request-logging-filter.enabled` | 关闭 | Spring Boot 默认 | 记录查询串与全部请求头（DEBUG 级别；可能含认证/会话头，开启前需评估日志脱敏） |
+
 - **XSS 报文边界**:
     - `maple.framework.web.filter.xss-filter.max-filtered-body-size`（默认 2097152，即 2MB）：声明长度不超过该值的 JSON 报文才会被整包缓存并逐值消毒；超过该值但未超过 `max-request-size` 的报文直接透传、不做消毒，避免内存放大。
     - `maple.framework.web.filter.xss-filter.max-request-size`（默认 52428800，即 50MB）：硬上限，超过直接返回 413。
     - 改写后 `Content-Length` 头与 `getContentLength()` 保持一致；原始请求无该头（chunked）时继续无头。
-- **使用方法**: 过滤器默认启用或根据配置文件 `maple.framework.web.filter.*.enabled` 属性进行配置。
+- **使用方法**: XSS 过滤器默认启用；其余过滤器默认关闭，通过配置文件 `maple.framework.web.filter.*.enabled=true` 显式开启。
 
 #### 3.8.5 `GXFrameworkConfig`
 
-- **功能**: 框架核心配置。
-- **描述**: 提供自定义JSON序列化处理（特别是对null值的处理策略）和Bean验证配置。
-- **主要特性**:
-    - `JsonMapperBuilderCustomizer`: 自定义null值处理策略，根据字段类型返回不同的默认值；忽略未知属性，提高反序列化的健壮性；允许序列化空Bean对象。
-    - `LocalValidatorFactoryBean` 配置: 支持Bean验证的快速失败模式（`maple.framework.validator.fail-fast`），在发现第一个验证错误后立即停止。
-- **装配方式**: 该模块只通过 `AutoConfiguration.imports` 注册 `GXFrameworkConfig`，不做组件扫描；`config` 包下其余 `@Configuration`/`@Component` 类需由下游工程的组件扫描覆盖 `cn.maple` 后才生效。
+- **功能**: 框架核心自动配置。
+- **装配方式**: 本模块通过 `AutoConfiguration.imports` 注册 `GXFrameworkConfig` 与 `config.support.GXCachingConfigurerAutoConfiguration` 两个自动配置类；`config` 包下其余 `@Configuration`/`@Component` 类需由下游工程的组件扫描覆盖 `cn.maple` 后才生效。
+- **JSON 定制**:
+    - 基础定制器 `jsonMapperBuilderCustomizer` 无条件生效：关闭 `FAIL_ON_EMPTY_BEANS` 与 `FAIL_ON_UNKNOWN_PROPERTIES`；对 `null` 的 `CharSequence` 输出 `""`、集合/数组输出 `[]`、`Map` 输出 `{}`。
+    - `maple.framework.jackson.null_number_convertor_zero=true` 时 `null` 的 Number 输出 `0`；`maple.framework.jackson.null_number_convertor_false=true` 时 `null` 的 Boolean 输出 `false`（均为 `false` 时保持 `null`）。两项开关由配置类注入后传入 `GXValueSerializerModifier`，不依赖静态上下文初始化时机；`GXValueSerializerModifier` 的无参构造器保留并继续从当前环境读取开关。
+    - Guava 模块由独立的 `guavaJsonMapperBuilderCustomizer` 注册，仅当 `tools.jackson.datatype.guava.GuavaModule` 存在时生效；缺少 Guava 时基础定制仍然生效。
+- **Bean Validation**:
+    - 仅当容器中不存在 `jakarta.validation.Validator` Bean 时注册 `LocalValidatorFactoryBean`（Bean 名 `localValidatorFactoryBean`，`ROLE_INFRASTRUCTURE`）。
+    - 支持 `maple.framework.validator.fail-fast`（默认 `true`）：发现第一个校验错误后停止。
+    - 保留 Spring Boot 行为：应用容器中的 `ValidationConfigurationCustomizer` Bean，以及基于容器 `MessageSource` 的消息插值（`MessageInterpolatorFactory`）。
+    - 下游自定义 `Validator` Bean（任意实现）时框架配置自动退让，`fail-fast` 由该自定义校验器自行决定。
 
 #### 3.8.6 `aware` 包
 
-- **`GXApplicationContextAware`**: Spring应用上下文感知类。实现 `ApplicationContextAware` 接口，在Spring容器启动时自动获取 `ApplicationContext` 并设置到 `GXApplicationContextSingleton` 单例中。通过 `@Order(Ordered.HIGHEST_PRECEDENCE)` 设置为最高优先级。
-- **`GXApplicationContextSingleton`**: Spring应用上下文单例持有类。使用枚举实现单例模式，用于在应用的任何位置获取Spring的 `ApplicationContext` 对象。具有线程安全、序列化安全和反射安全的特性。
+- **`GXApplicationContextAware`**: Spring应用上下文感知类。实现 `ApplicationContextAware` 接口，在Spring容器启动时自动获取 `ApplicationContext` 并设置到 `GXApplicationContextSingleton` 单例中；监听 `ContextClosedEvent` 清除同一上下文引用。通过 `@Order(Ordered.HIGHEST_PRECEDENCE)` 设置为最高优先级。
+- **`GXApplicationContextSingleton`**: Spring应用上下文单例持有类。使用枚举实现单例模式，用于在应用的任何位置获取Spring的 `ApplicationContext` 对象。线程安全：已有活动上下文时保留先注册的上下文并忽略后注册上下文；当前上下文不活动（非 `ConfigurableApplicationContext` 或已关闭）时允许替换；清理时仅清除与入参相同的上下文。
 
 #### 3.8.7 `cache` 包
 
-- **`GXCaffeineCacheConfig`**: Caffeine缓存配置类。提供基于Caffeine的本地缓存管理器配置。支持自定义缓存配置和默认缓存配置。Caffeine缓存是线程安全的。
-    - **配置来源**: 通过注入 `GXCaffeineCacheManagerProperties` 来加载自定义缓存配置。
-    - **默认缓存**: 配置了多个默认缓存实例，如 `FRAMEWORK-CACHE`, `__DEFAULT__`, `UNIVERSAL-CACHE` 等，并设置了合理的默认参数。
-    - **动态创建**: 禁止自动创建缓存 (`caffeineCacheManager.dynamic=false`)，以避免缓存泄漏和内存溢出风险。
+- **`GXCaffeineCacheConfig`**: Caffeine缓存配置类。提供基于Caffeine的本地缓存管理器配置，Caffeine缓存本身是线程安全的；构造器允许注入属性为 `null`（此时仅注册默认缓存）。
+    - **配置来源**: 通过注入 `GXCaffeineCacheManagerProperties` 加载 `caffeine.config` 下的自定义缓存配置；与默认缓存同名时自定义配置优先。
+    - **默认缓存**: 固定注册 5 个默认缓存 `FRAMEWORK-CACHE`、`__DEFAULT__`、`UNIVERSAL-CACHE`、`BIZ-BACKEND-APP-CACHE`、`BIZ-FRONTEND-APP-CACHE`，默认参数为 `initialCapacity=50`、`expireAfterAccess=86400` 秒、`maximumSize=10000`、`softValues`、`recordStats`。
+    - **静态模式**: 通过 `setCacheNames(emptyList)` 关闭动态创建（`dynamic=false`），未注册的缓存名 `getCache(name)` 返回 `null`，避免缓存泄漏和内存溢出风险。
+    - **配置校验**: 缓存名为空白、属性为 `null`、`initialCapacity`/`maximumSize`/过期时间负数、`softValues` 与 `weakValues` 同时为 `true` 时抛 `IllegalStateException`（包装 `IllegalArgumentException`）；`refreshAfterWrite` 需要 LoadingCache、`maximumWeight` 需要 weigher，当前均不支持并启动失败。
 - **相关属性类 (位于 `properties` 包)**:
     - **`GXCaffeineCacheManagerProperties`**: Caffeine缓存管理器属性配置类。通过 `@PropertySource` 加载 `caffeine-cache-config.yml` 配置文件，并使用 `@ConfigurationProperties(prefix = "caffeine")` 绑定属性。包含一个 `Map<String, GXCaffeineCacheProperties>` 用于存储各个缓存的配置。
-    - **`GXCaffeineCacheProperties`**: 单个Caffeine缓存配置属性类。包含初始容量、最大条数、过期策略（访问后过期、写入后过期）、刷新策略、引用类型（弱引用、软引用）和统计功能开关等配置项。
+    - **`GXCaffeineCacheProperties`**: 单个Caffeine缓存配置属性类。包含初始容量、最大条数、过期策略（访问后过期、写入后过期）、刷新策略、引用类型（弱引用、软引用）和统计功能开关等配置项；其中 `refreshAfterWrite`/`maximumWeight` 由配置类拒绝。
 
 #### 3.8.8 `support` 包
 
-- **`GXCachingConfigurerSupport`**: 解决多CacheManager配置的支持类。实现 `CachingConfigurer` 接口，用于自定义Spring缓存的配置。
-    - **默认CacheManager**: 提供默认的 `CaffeineCacheManager` 作为缓存管理器。
-    - **自定义错误处理器**: 提供 `LoggingCacheErrorHandler`，记录缓存操作（获取、写入、驱逐、清空）中发生的异常；该处理器只记录不重抛，缓存异常不会传播到调用方。
-    - **前置条件**: 本模块不声明 `@EnableCaching`，Spring 的缓存注解拦截由下游应用开启；未开启时 `CaffeineCacheManager` 与错误处理器均不参与方法调用。
+- **`GXCachingConfigurerAutoConfiguration`**: 自动配置类（通过 `AutoConfiguration.imports` 注册），在以下条件同时满足时注册 `GXCachingConfigurerSupport` Bean：容器中不存在其他 `CachingConfigurer` Bean（类实现或 `@Bean` 方法声明均可识别）、存在框架缓存配置 `GXCaffeineCacheConfig` Bean，且存在名为 `caffeineCacheManager` 的 `CaffeineCacheManager` Bean。未启用框架缓存配置（未扫描 `cn.maple`）但外部恰好定义了同名 `caffeineCacheManager` Bean 时不会注册。
+- **`GXCachingConfigurerSupport`**: 实现 `CachingConfigurer` 接口，提供默认 `CacheManager`（即 `caffeineCacheManager`）与 `LoggingCacheErrorHandler`。
+    - **自定义错误处理器**: `LoggingCacheErrorHandler` 记录缓存获取、写入、驱逐、清空异常（含缓存名与 key，key 可能包含业务敏感信息），只记录不重抛，缓存异常不会传播到调用方，方法会继续执行。
+    - **前置条件**: 本模块不声明 `@EnableCaching`，Spring 的缓存注解拦截由下游应用开启；未开启时 `CaffeineCacheManager` 与错误处理器均不参与方法调用。下游自定义 `CachingConfigurer` 时框架自动退让；缺少 `caffeineCacheManager` Bean 时不注册该配置器。
 
 #### 3.8.9 `web` 包
 
-- **`GXBaseWebConfig`**: Web基础配置类，无条件注册 `GXBaseRequestLoggingFilter`。
+- **`GXBaseWebConfig`**: Web基础配置类，无条件注册 `GXBaseRequestLoggingFilter`，顺序为 `Ordered.HIGHEST_PRECEDENCE + 5`（早于 CORS 与 XSS 过滤器）。
     - **`GXBaseRequestLoggingFilter`**: 继承 `AbstractRequestLoggingFilter`，`beforeRequest`/`afterRequest` 为空实现，**不记录** URL、请求头、参数或请求体；实际职责是解析/下发 `X-B3-TraceId` 并在请求结束时把 MDC 恢复到请求开始前的快照。
 
 ### 3.7 切面编程 (AOP)
@@ -287,7 +308,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 ### 4.1 启用框架
 
-在Spring Boot应用的主类上添加 `@GXEnableLeafFramework` 注解即可启用 Maple Leaf Framework 的组件扫描。该注解本质是 `@ComponentScan("cn.maple")`（排除自动配置类），扫描根固定为 `cn.maple`；`GXFrameworkConfig` 由 `AutoConfiguration.imports` 自动装配，不依赖本注解导入，也不设置加载优先级。
+在Spring Boot应用的主类上添加 `@GXEnableLeafFramework` 注解即可启用 Maple Leaf Framework 的组件扫描。该注解本质是 `@ComponentScan("cn.maple")`（排除自动配置类），扫描根固定为 `cn.maple`；自动配置类（`GXFrameworkConfig`、`GXCachingConfigurerAutoConfiguration`）由 `AutoConfiguration.imports` 自动装配，不依赖本注解导入，也不设置加载优先级。
 
 **示例：**
 
@@ -665,7 +686,7 @@ public class CacheConfig {
 
 // 3. 缓存名必须在 caffeine-cache-config.yml 中预注册，或使用 5 个默认缓存名之一
 //    （FRAMEWORK-CACHE、__DEFAULT__、UNIVERSAL-CACHE、BIZ-BACKEND-APP-CACHE、BIZ-FRONTEND-APP-CACHE）；
-//    未注册且未开启动态创建时 getCache 返回 null。
+//    管理器固定为静态模式，未注册缓存名 getCache 直接返回 null。
 ```
 
 ### 4.5 使用权限注解
@@ -979,9 +1000,10 @@ public class Application implements ApplicationContextAware {
 
 **解决方案**：
 1. 本模块不声明 `@EnableCaching`，需下游应用自行开启缓存注解拦截
-2. 缓存名必须在 `caffeine-cache-config.yml` 中预注册，或使用内置默认缓存名；模块关闭了动态创建，未注册的名字会返回 `null`
+2. 缓存名必须在 `caffeine-cache-config.yml` 中预注册，或使用内置默认缓存名（5 个默认缓存名见 3.8.7）；管理器固定为静态模式，未注册的名字会返回 `null`；`refreshAfterWrite`/`maximumWeight` 配置会导致启动失败
 3. 未配置 `KeyGenerator` 时同一缓存名下不同方法、相同参数会共用同一个 key，建议按业务自定义 `KeyGenerator`
 4. 确保方法是通过 Spring 代理调用的，而不是内部调用
+5. 开启 `@EnableCaching` 且未自定义 `CachingConfigurer` 时，框架的 `LoggingCacheErrorHandler` 会记录并吞掉缓存操作异常（方法继续执行）；需要缓存异常向上抛出时请自行提供 `CachingConfigurer`
 
 ### 6.3 权限注解不生效
 

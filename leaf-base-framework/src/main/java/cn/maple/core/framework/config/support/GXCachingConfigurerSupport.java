@@ -4,17 +4,21 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.cache.interceptor.SimpleCacheErrorHandler;
-import org.springframework.context.annotation.Configuration;
 
-@Configuration
-@ConditionalOnMissingBean(value = {CachingConfigurer.class})
+/**
+ * 框架默认的 Spring 缓存配置器，提供主 {@code caffeineCacheManager} 与只记录不重抛的
+ * {@link CacheErrorHandler}。
+ *
+ * <p>由 {@link GXCachingConfigurerAutoConfiguration} 在容器中不存在其他
+ * {@link CachingConfigurer} 且存在 {@code caffeineCacheManager} Bean 时自动注册；
+ * 不再通过组件扫描注册，避免与其他 {@link CachingConfigurer} Bean 冲突。</p>
+ */
 public class GXCachingConfigurerSupport implements CachingConfigurer {
     private final CaffeineCacheManager caffeineCacheManager;
     private final CacheErrorHandler cacheErrorHandler = new LoggingCacheErrorHandler();

@@ -10,6 +10,10 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.lang.NonNull;
 
+/**
+ * 将 Spring {@link ApplicationContext} 注册到 {@link GXApplicationContextSingleton}，
+ * 并在容器关闭时清除同一上下文的引用。
+ */
 @Configuration
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class GXApplicationContextAware implements ApplicationContextAware, ApplicationListener<ContextClosedEvent> {

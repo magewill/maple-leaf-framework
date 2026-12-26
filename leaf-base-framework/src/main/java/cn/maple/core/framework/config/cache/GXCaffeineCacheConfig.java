@@ -4,6 +4,7 @@ import cn.maple.core.framework.properties.GXCaffeineCacheManagerProperties;
 import cn.maple.core.framework.properties.GXCaffeineCacheProperties;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -14,6 +15,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Caffeine 缓存管理器配置。
+ *
+ * <p>先注册 {@code caffeine.config} 下声明的自定义缓存，再为未配置的默认缓存名
+ * （{@code FRAMEWORK-CACHE}、{@code __DEFAULT__}、{@code UNIVERSAL-CACHE}、
+ * {@code BIZ-BACKEND-APP-CACHE}、{@code BIZ-FRONTEND-APP-CACHE}）补齐默认策略
+ * （initialCapacity=50、expireAfterAccess=86400s、maximumSize=10000、softValues、recordStats）。</p>
+ *
+ * <p>管理器为静态模式：未注册的缓存名 {@code getCache(name)} 返回 {@code null}，不会动态创建。
+ * {@code refreshAfterWrite} 与 {@code maximumWeight} 不被支持（前者需要 LoadingCache，
+ * 后者需要 weigher），出现时启动期抛异常；{@code softValues} 与 {@code weakValues}
+ * 不能同时为 {@code true}。</p>
+ */
 @Component
 @Slf4j
 public class GXCaffeineCacheConfig {
@@ -22,9 +36,9 @@ public class GXCaffeineCacheConfig {
             "BIZ-BACKEND-APP-CACHE", "BIZ-FRONTEND-APP-CACHE"
     );
 
-    private final GXCaffeineCacheManagerProperties caffeineCacheManagerProperties;
+    private final @Nullable GXCaffeineCacheManagerProperties caffeineCacheManagerProperties;
 
-    public GXCaffeineCacheConfig(GXCaffeineCacheManagerProperties caffeineCacheManagerProperties) {
+    public GXCaffeineCacheConfig(@Nullable GXCaffeineCacheManagerProperties caffeineCacheManagerProperties) {
         this.caffeineCacheManagerProperties = caffeineCacheManagerProperties;
     }
 
@@ -45,12 +59,14 @@ public class GXCaffeineCacheConfig {
 
         DEFAULT_CACHE_NAMES.forEach(name -> registerDefaultCacheIfAbsent(caffeineCacheManager, name));
 
+        // A non-null empty collection switches CaffeineCacheManager into static mode
+        // (dynamic=false) without removing the caches registered above.
         caffeineCacheManager.setCacheNames(Collections.emptyList());
         log.info("Caffeine cache manager initialized");
         return caffeineCacheManager;
     }
 
-    private void registerCustomCache(CaffeineCacheManager caffeineCacheManager, String name, GXCaffeineCacheProperties properties) {
+    private void registerCustomCache(CaffeineCacheManager caffeineCacheManager, @Nullable String name, @Nullable GXCaffeineCacheProperties properties) {
         try {
             if (name == null || name.isBlank()) {
                 throw new IllegalArgumentException("Cache name must not be blank");
@@ -138,7 +154,7 @@ public class GXCaffeineCacheConfig {
         }
     }
 
-    private void applyExpiry(String name, String propertyName, Integer seconds, ExpiryConfigurer configurer) {
+    private void applyExpiry(String name, String propertyName, @Nullable Integer seconds, ExpiryConfigurer configurer) {
         if (seconds == null) {
             return;
         }

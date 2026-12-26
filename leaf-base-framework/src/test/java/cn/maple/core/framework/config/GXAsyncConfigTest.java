@@ -14,8 +14,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -66,6 +68,24 @@ class GXAsyncConfigTest {
                 GXTraceIdContextUtils.clearTraceId();
             }
         }
+    }
+
+    @Test
+    void getAsyncExecutorReturnsSharedExecutorInstance() {
+        GXAsyncConfig config = new GXAsyncConfig(mock(ObjectProvider.class));
+
+        assertSame(config.getAsyncExecutor(), config.getAsyncExecutor());
+    }
+
+    @Test
+    void asyncExceptionHandlerFallsBackWhenCustomHandlerUnavailable() throws Exception {
+        ObjectProvider<GXAsyncExceptionHandler> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        GXAsyncConfig config = new GXAsyncConfig(provider);
+        AsyncUncaughtExceptionHandler handler = config.getAsyncUncaughtExceptionHandler();
+        Method method = GXAsyncConfigTest.class.getDeclaredMethod("sampleMethod", String.class);
+
+        assertDoesNotThrow(() -> handler.handleUncaughtException(new RuntimeException("async"), method, "value"));
     }
 
     @Test

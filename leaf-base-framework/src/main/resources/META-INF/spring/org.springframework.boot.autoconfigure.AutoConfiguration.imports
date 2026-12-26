@@ -1,1 +1,2 @@
 cn.maple.core.framework.config.GXFrameworkConfig
+cn.maple.core.framework.config.support.GXCachingConfigurerAutoConfiguration

@@ -8,11 +8,24 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * 应用启动完成后执行 {@link GXCommandLineRunnerService} 实现的启动任务。
+ *
+ * <p>所有启动任务在独立的虚拟线程中<b>并行</b>执行，不保证执行顺序，也不保证按 Bean
+ * 顺序启动；单个任务抛出的异常（含 {@link Error}）会被捕获并计入失败数，仅输出 ERROR/WARN
+ * 日志，不阻止应用启动。等待所有任务最多 {@value #TIMEOUT_MINUTES} 分钟，超时会尝试
+ * 中断未完成任务并抛出 {@link GXBusinessException} 使启动失败；不响应中断的任务仍可能在
+ * 后台继续执行。</p>
+ *
+ * <p>本类通过 {@code @Order(Integer.MAX_VALUE)} 在其余 {@link CommandLineRunner} 之后执行。</p>
+ */
 @Component
 @Log4j2
 @Order(Integer.MAX_VALUE)
@@ -22,48 +35,58 @@ public class GXCommandLineRunner implements CommandLineRunner {
     @Override
     public void run(String... args) throws Exception {
         Map<String, GXCommandLineRunnerService> commandLineRunnerServiceBeans =
-                GXSpringContextUtils.getApplicationContext().getBeansOfType(GXCommandLineRunnerService.class);
+                GXSpringContextUtils.getBeans(GXCommandLineRunnerService.class);
 
         if (commandLineRunnerServiceBeans.isEmpty()) {
-            log.info("没有找到GXCommandLineRunnerService实现类,跳过启动任务执行");
+            log.info("No GXCommandLineRunnerService bean found, skip startup tasks");
             return;
         }
 
-        log.info("开始执行{}个启动任务", commandLineRunnerServiceBeans.size());
+        log.info("Starting {} startup task(s)", commandLineRunnerServiceBeans.size());
         AtomicInteger successCount = new AtomicInteger(0);
         AtomicInteger failCount = new AtomicInteger(0);
         CountDownLatch latch = new CountDownLatch(commandLineRunnerServiceBeans.size());
+        List<Thread> taskThreads = new ArrayList<>(commandLineRunnerServiceBeans.size());
 
         commandLineRunnerServiceBeans.forEach((beanName, service) -> {
-            Thread.ofVirtual().start(() -> {
-                try {
-                    log.debug("执行启动任务: {}", beanName);
-                    service.run();
-                    successCount.incrementAndGet();
-                    log.debug("启动任务执行成功: {}", beanName);
-                } catch (Exception e) {
-                    failCount.incrementAndGet();
-                    log.error("启动任务执行失败: {}, 错误信息: {}", beanName, e.getMessage(), e);
-                } finally {
-                    latch.countDown();
-                }
-            });
+            try {
+                Thread taskThread = Thread.ofVirtual().name("maple-startup-task-" + beanName).start(() -> {
+                    try {
+                        log.debug("Executing startup task: {}", beanName);
+                        service.run();
+                        successCount.incrementAndGet();
+                        log.debug("Startup task succeeded: {}", beanName);
+                    } catch (Throwable e) {
+                        failCount.incrementAndGet();
+                        log.error("Startup task failed: {}, error: {}", beanName, e.getMessage(), e);
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                taskThreads.add(taskThread);
+            } catch (RuntimeException e) {
+                failCount.incrementAndGet();
+                latch.countDown();
+                log.error("Failed to start startup task: {}, error: {}", beanName, e.getMessage(), e);
+            }
         });
 
         try {
-            boolean completed = latch.await(TIMEOUT_MINUTES, TimeUnit.MINUTES);
-            if (!completed) {
-                log.error("启动任务执行超时({}分钟),部分任务可能未完成", TIMEOUT_MINUTES);
-                throw new GXBusinessException("启动任务执行超时");
-            }
-            log.info("启动任务执行完成,成功: {},失败: {}", successCount.get(), failCount.get());
-
-            if (failCount.get() > 0) {
-                log.warn("存在{}个启动任务执行失败,请检查日志", failCount.get());
+            if (!latch.await(TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+                taskThreads.forEach(Thread::interrupt);
+                log.error("Startup tasks timed out after {} minute(s), {} task(s) may not be completed",
+                        TIMEOUT_MINUTES, taskThreads.size());
+                throw new GXBusinessException("Startup tasks timed out after " + TIMEOUT_MINUTES + " minute(s)");
             }
         } catch (InterruptedException e) {
+            taskThreads.forEach(Thread::interrupt);
             Thread.currentThread().interrupt();
-            throw new GXBusinessException("启动任务执行被中断", e);
+            throw new GXBusinessException("Startup task execution interrupted", e);
+        }
+
+        log.info("Startup tasks completed: success={}, failed={}", successCount.get(), failCount.get());
+        if (failCount.get() > 0) {
+            log.warn("{} startup task(s) failed, check logs", failCount.get());
         }
     }
 }
