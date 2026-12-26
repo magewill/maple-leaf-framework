@@ -57,8 +57,8 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 #### 3.1.6 常量类
 
 - `GXBuilderConstant`：SQL 条件操作符片段（同时作为表查询条件的键，精确匹配、区分大小写）、JOIN 类型、逻辑删除标记与 JSON 查询模板。
-- `GXCommonConstant`：分页默认值（页码从 1 开始、默认 20、上限 10000）、数字校验正则、运行环境标识、数据源连接串解密参数（系统属性 `maple.ds.secret` / 环境变量 `DS_SECRET_KEY`）、请求头与请求属性名；`COMMON_ENCRYPT_KEY` 为兼容历史密文保留的拼接键，不构成安全密钥。
-- `GXDataSourceConstant`：表条件操作符到 `GXCondition` 工厂的只读映射；`getFunction(op)` 未命中返回 `null`，`GXCommonUtils.convertTableConditionToConditionExp` 对未注册操作符抛 `GXBusinessException`。`EQ`/`NOT_EQ`/`LT`/`LE`/`GT`/`GE` 保留小数精度，可精确转为整数的值统一按 `Long` 绑定。
+- `GXCommonConstant`：分页默认值（页码从 1 开始、默认 20、上限 10000）、数字校验正则、运行环境标识、数据源连接串解密参数（系统属性 `maple.ds.secret` / 环境变量 `DS_SECRET_KEY`）、请求头与请求属性名；`COMMON_ENCRYPT_KEY` 为 `GXCommonUtils` 编解码拼接键，不构成安全密钥。
+- `GXDataSourceConstant`：表条件操作符到 `GXCondition` 工厂的只读映射；`getFunction(op)` 未命中返回 `null`，`GXCommonUtils.convertTableConditionToConditionExp` 对未注册操作符抛 `GXBusinessException`。`EQ`/`NOT_EQ`/`LT`/`LE`/`GT`/`GE` 保留小数精度，可无损表示为 `Long` 的整数值统一归一化为 `Long`。
 - `GXTokenConstant`：Token 请求头名、载荷字段名、缓存桶名、过期/续期阈值（单位秒）与默认密钥；默认密钥仅用于开发或兼容，生产须显式覆盖，边界见模块 `AGENTS.md`。
 - `GXEventNameConstant`：实体生命周期事件名称（`*ING` 前置、`*ED` 后置）。
 - `GXHttpInvokerConstant`：`@GXHttpInvokerAuthToken` 的调用端取值 `feign`/`webClient`（忽略大小写匹配，其他值不触发令牌校验）。

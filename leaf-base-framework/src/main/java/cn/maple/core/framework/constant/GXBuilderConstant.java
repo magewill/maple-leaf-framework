@@ -1,5 +1,11 @@
 package cn.maple.core.framework.constant;
 
+/**
+ * SQL 构建常量：条件操作符片段、JOIN 类型、逻辑删除与 JSON 查询标记。
+ *
+ * <p>操作符常量同时用作表查询条件（{@code Table<列名, 操作符, 值>}）的键，按常量值精确匹配、区分大小写，
+ * 调用方应直接引用常量；{@code STR_} 前缀是字符串操作符与数值操作符区分的历史键格式。</p>
+ */
 public class GXBuilderConstant {
     public static final String SEARCH_CONDITION_NAME = "searchCondition";
 
