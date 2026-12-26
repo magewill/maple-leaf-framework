@@ -14,6 +14,8 @@
 
 ## 命令
 
+JDK 基线版本：**JDK 21**（与根 `pom.xml` 的 `java.version=21` 一致）。
+
 ```bash
 mvn clean install -DskipTests    # 全量编译，ErrorProne + NullAway 无错误才算通过
 ```

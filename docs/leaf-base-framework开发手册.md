@@ -159,7 +159,7 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
     - 当 `cors.allow.credentials=true` 且 `cors.allow.origins` 包含 `*` 时，在启动期抛出 `GXCorsConfigException`（`code=500`）。
     - 响应始终暴露 `Access-Control-Allow-Headers`、`Access-Control-Expose-Headers`、`Access-Control-Allow-Origin`；开启凭证时追加 `Access-Control-Allow-Credentials`。
     - `CorsFilter` 通过 `FilterRegistrationBean` 以顺序 `Ordered.HIGHEST_PRECEDENCE + 6` 注册：位于请求日志/TraceId 过滤器（+5）之后、XSS 请求包装过滤器（+10）之前，被拒绝的跨域请求在读取请求体前结束。
-    - 历史边界：`web/config/GXWebMvcConfigurer#addCorsMappings` 仍保留一套默认 `*` 的 MVC CORS 映射，不读取 `cors.allow.*`；实际跨域响应头由本 `CorsFilter` 统一处理。
+    - MVC 配置：`web/config/GXWebMvcConfigurer#addCorsMappings` 同样读取 `cors.allow.origins/methods/headers`、`cors.allow.credentials` 与 `cors.max.age`（逗号分隔去空白、过滤空段；凭证 + `*` 时抛 `GXCorsConfigException`），不再硬编码 `*`；实际跨域响应头由本 `CorsFilter` 统一处理（MVC CORS 处理检测到响应已存在 `Access-Control-Allow-Origin` 时跳过）。
 
 #### 3.8.3 `GXCommandLineRunner`
 
@@ -303,6 +303,14 @@ leaf-base-framework 是 Maple Leaf Framework 框架的基础核心模块，提�
 
 - 提供了DDD相关的基础设施，支持领域驱动设计开发
 - 包含实体、值对象、仓储、领域服务等DDD概念的基础实现
+
+### 3.9 Web 拦截与增强 (`cn.maple.core.framework.web` 包)
+
+- **`GXRequestBodyAdvice`** (`web/advice`): 委托 `GXRequestBodyAdviceService`（容器无该 Bean 时执行默认的 `beforeRepair`/`verify`/`afterRepair`）。`afterBodyRead` 把已反序列化请求体序列化为 JSON 写入请求属性 `JSON_REQUEST_BODY`（仅在属性不存在时写入，供 `GXCurrentRequestContextUtils#getHttpParam` 读取）；序列化失败（含循环引用导致的 `StackOverflowError`）时跳过写入，不阻断请求。`maple.framework.web.advice.capture-all-request-bodies=true`（默认 `false`）时对所有请求体生效，否则仅对 `supports` 命中的请求生效；属性内容不做敏感字段脱敏，也不在请求结束时清理。
+- **`GXResponseBodyAdvice`** (`web/advice`): 委托 `GXResponseBodyAdviceService`（无该 Bean 时仅对 `GXResultUtils` 返回值生效并原样返回响应体）。`cors.allow.credentials=true` 时下发 Cookie：存在自定义 `GXResponseBodyAdviceService` 时由其 `buildCookies()` 完全接管；否则在 `cors.cookie.virusId` 非空时使用 `cors.cookie.secret`（无默认值，缺失/空白时跳过并 WARN 一次）编码生成会话级 `UserData` Cookie（`HttpOnly`、`SameSite=Lax`，`cors.cookie.secure` 控制 `Secure`，`cors.cookie.duration` 默认 300 秒仅写入编码载荷的过期时间，Cookie 的 `Max-Age` 固定为 `-1`）。
+- **`GXWebMvcConfigurer`** (`web/config`): 启用 `@EnableSpringDataWebSupport`；CORS 映射与 `GXCORSConfig` 共用 `cors.allow.*`/`cors.max.age`；收集容器全部 `GXAuthorizationInterceptor` Bean，按 `@Order`/`Ordered` 升序注册（同序按 Bean 名称排序，同一实例经多个 Bean 名暴露只注册一次）；未提供 include/exclude 路径配置。
+- **`GXHandlerMethodArgumentResolverConfigurer`** (`web/config`): 收集全部 `GXCustomerHandlerMethodArgumentResolver` Bean，按 `@Order`/`Ordered`/Bean 名称排序去重后注册到 `RequestMappingHandlerAdapter` 现有解析器列表最前面（先于 Spring 内置解析器）；无自定义 Bean 时不替换现有列表；缺少 `RequestMappingHandlerAdapter` Bean 的应用上下文启动失败。
+- **`web/interceptor` 拦截器**: `GXAuthorizationInterceptor` 默认放行，`GXBaseSSOPermissionInterceptor` 为抽象标记基类；`GXTraceIdInterceptor` 把请求属性 `X-B3-TraceId`（缺省取 MDC）写入同名响应头，MDC 初始化/清理由 `GXBaseRequestLoggingFilter` 负责；`GXVerifyDeployEnvironmentInterceptor` 仅在 `verify.deploy.environment=true` 时校验请求头 `DEPLOY_REQUEST_ENV`、系统属性 `DEPLOY_ENV` 与当前激活 Profile 一致，不一致返回 HTTP 403、`Content-Type: application/json;charset=UTF-8` 与 `{"code":403,"msg":"Deploy environment mismatch","data":null}`；`GXRenewalTokenInterceptor` 在唯一 `GXRenewalTokenService` 的 `renewalToken()` 返回 `true` 时写入 `Renewal-Token` 响应头（值为空白时写 `renew`）。
 
 ## 4. 使用方法
 

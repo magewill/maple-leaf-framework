@@ -1,8 +1,10 @@
 package cn.maple.core.framework.wrapper.mdc;
 
 import cn.maple.core.framework.util.GXMdcThreadUtils;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 
+import java.lang.Thread.UncaughtExceptionHandler;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -27,9 +29,16 @@ import java.util.function.Predicate;
  * {@link #invokeAny(Collection, long, TimeUnit)}。</p>
  *
  * <p>未传播 MDC 的继承入口：{@link #execute(ForkJoinTask)}、{@link #submit(ForkJoinTask)}、
- * {@link #invoke(ForkJoinTask)}；调用方应改用 Runnable/Callable 提交入口，
+ * {@link #invoke(ForkJoinTask)}，以及 JDK 21 基线已公开的 {@code externalSubmit}、{@code lazySubmit}
+ * （均为 ForkJoinTask 入口，为保持任务实例与返回契约不强改）；调用方应改用 Runnable/Callable 提交入口，
  * 或显式通过 {@link GXMdcThreadUtils#wrap(Callable, Map)} / {@link GXMdcThreadUtils#wrap(Runnable, Map)}
  * 包装任务后再提交。</p>
+ *
+ * <p>Java 21 之后版本的 JDK 新增继承入口同样不传播 MDC：JDK 24/25 已验证的
+ * {@code invokeAllUninterruptibly}、{@code schedule} / {@code scheduleAtFixedRate} /
+ * {@code scheduleWithFixedDelay}、{@code submitWithTimeout}（JDK 25 的 {@code ForkJoinPool}
+ * 还实现 {@code ScheduledExecutorService}）。本模块以 Java 21 为编译基线，无法在共享源码中覆写
+ * 这些方法，调用方应改用上述 Runnable/Callable 入口或显式包装。</p>
  */
 public class GXMdcWrapperForkJoinPool extends ForkJoinPool {
     public GXMdcWrapperForkJoinPool() {
@@ -41,14 +50,14 @@ public class GXMdcWrapperForkJoinPool extends ForkJoinPool {
     }
 
     public GXMdcWrapperForkJoinPool(int parallelism, ForkJoinWorkerThreadFactory factory,
-                                    Thread.UncaughtExceptionHandler handler, boolean asyncMode) {
+                                    @Nullable UncaughtExceptionHandler handler, boolean asyncMode) {
         super(parallelism, factory, handler, asyncMode);
     }
 
     public GXMdcWrapperForkJoinPool(int parallelism, ForkJoinWorkerThreadFactory factory,
-                                    Thread.UncaughtExceptionHandler handler, boolean asyncMode,
+                                    @Nullable UncaughtExceptionHandler handler, boolean asyncMode,
                                     int corePoolSize, int maximumPoolSize, int minimumRunnable,
-                                    Predicate<? super ForkJoinPool> saturate, long keepAliveTime, TimeUnit unit) {
+                                    @Nullable Predicate<? super ForkJoinPool> saturate, long keepAliveTime, TimeUnit unit) {
         super(parallelism, factory, handler, asyncMode, corePoolSize, maximumPoolSize, minimumRunnable,
                 saturate, keepAliveTime, unit);
     }
@@ -116,7 +125,8 @@ public class GXMdcWrapperForkJoinPool extends ForkJoinPool {
         return super.invokeAny(wrapTasks(tasks, MDC.getCopyOfContextMap()), timeout, unit);
     }
 
-    private static <T> List<Callable<T>> wrapTasks(Collection<? extends Callable<T>> tasks, Map<String, String> context) {
+    private static <T> List<Callable<T>> wrapTasks(Collection<? extends Callable<T>> tasks,
+                                                   @Nullable Map<String, String> context) {
         return tasks.stream()
                 .map(task -> GXMdcThreadUtils.wrap(task, context))
                 .toList();

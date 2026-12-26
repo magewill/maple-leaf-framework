@@ -65,6 +65,28 @@ class GXRenewalTokenInterceptorTest {
         assertEquals("renew", response.getHeader("Renewal-Token"));
     }
 
+    @Test
+    void preHandleUsesLegacyMarkerWhenRefreshTokenValueIsBlank() throws Exception {
+        GXRenewalTokenService service = new GXRenewalTokenService() {
+            @Override
+            public boolean renewalToken() {
+                return true;
+            }
+
+            @Override
+            public String renewalTokenHeaderValue(Dict extraData) {
+                return "  ";
+            }
+        };
+        GXRenewalTokenInterceptor interceptor = new GXRenewalTokenInterceptor(provider(service));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        boolean result = interceptor.preHandle(new MockHttpServletRequest(), response, new Object());
+
+        assertTrue(result);
+        assertEquals("renew", response.getHeader("Renewal-Token"));
+    }
+
     private static ObjectProvider<GXRenewalTokenService> provider(GXRenewalTokenService service) {
         @SuppressWarnings("unchecked")
         ObjectProvider<GXRenewalTokenService> provider = mock(ObjectProvider.class);

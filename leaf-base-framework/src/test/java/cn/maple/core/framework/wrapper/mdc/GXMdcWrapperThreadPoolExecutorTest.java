@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * GXMdcWrapperThreadPoolExecutor 单元测试与性能测试
- * 验证MDC上下文在线程池中的传递、清理及性能
+ * GXMdcWrapperThreadPoolExecutor 单元测试与并发冒烟测试
+ * 验证MDC上下文在线程池中的传递、清理及并发批量执行
  */
 class GXMdcWrapperThreadPoolExecutorTest {
     private static final String TRACE_ID_KEY = "traceId";
