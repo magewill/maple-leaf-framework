@@ -12,7 +12,7 @@
     <artifactId>leaf-base-redisson</artifactId>
 
     <properties>
-        <redisson.version>4.8.0</redisson.version>
+        <redisson.version>4.9.0</redisson.version>
         <!-- 默认必须可传递：leaf-base-datasource、leaf-base-seata 等模块只在 POM 中声明本模块，
              却在编译期直接使用 com.alibaba.nacos.* 类型，靠的就是这里的传递依赖。
              仅 local-config-mode profile 会置为 true，且该 profile 不能与 -am 组合。 -->
