@@ -4,6 +4,7 @@ import cn.hutool.core.lang.Dict;
 import cn.hutool.http.HttpStatus;
 import cn.maple.core.framework.code.GXResultStatusCode;
 import cn.maple.core.framework.exception.GXBusinessException;
+import org.jspecify.annotations.Nullable;
 
 import java.io.Serial;
 
@@ -14,7 +15,7 @@ public class GXExtensionException extends GXBusinessException {
     @Serial
     private static final long serialVersionUID = 1L;
     
-    public GXExtensionException(String msg, int code, Dict data, Throwable e) {
+    public GXExtensionException(String msg, int code, Dict data, @Nullable Throwable e) {
         super(msg, code, data, e);
     }
 

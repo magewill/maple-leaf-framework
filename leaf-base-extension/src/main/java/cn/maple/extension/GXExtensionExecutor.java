@@ -21,6 +21,7 @@ import java.util.Objects;
 public class GXExtensionExecutor extends GXAbstractComponentExecutor {
     private static final String DEFAULT_BIZ_SCENARIO_IDENTITY = GXBizScenario.newDefault().getUniqueIdentity();
 
+    @SuppressWarnings("NullAway.Init")
     @Resource
     private GXExtensionRepository extensionRepository;
 
@@ -64,15 +65,15 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
 
     private <E> E locateExtensionByName(String extensionPointName, GXBizScenario bizScenario) {
         String exactIdentity = bizScenario.getUniqueIdentity();
-        E extension = locate(extensionPointName, exactIdentity);
+        GXExtensionPoint extension = locate(extensionPointName, exactIdentity);
         if (extension != null) {
-            return extension;
+            return cast(extension);
         }
         String defaultScenarioIdentity = bizScenario.getIdentityWithDefaultScenario();
         if (!defaultScenarioIdentity.equals(exactIdentity)) {
             extension = locate(extensionPointName, defaultScenarioIdentity);
             if (extension != null) {
-                return extension;
+                return cast(extension);
             }
         }
         String defaultUseCaseIdentity = bizScenario.getIdentityWithDefaultUseCase();
@@ -80,7 +81,7 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
                 && !defaultUseCaseIdentity.equals(defaultScenarioIdentity)) {
             extension = locate(extensionPointName, defaultUseCaseIdentity);
             if (extension != null) {
-                return extension;
+                return cast(extension);
             }
         }
         if (!DEFAULT_BIZ_SCENARIO_IDENTITY.equals(exactIdentity)
@@ -88,7 +89,7 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
                 && !DEFAULT_BIZ_SCENARIO_IDENTITY.equals(defaultUseCaseIdentity)) {
             extension = locate(extensionPointName, DEFAULT_BIZ_SCENARIO_IDENTITY);
             if (extension != null) {
-                return extension;
+                return cast(extension);
             }
         }
         throw new GXExtensionException("Can not find extension with ExtensionPoint: "
@@ -96,12 +97,12 @@ public class GXExtensionExecutor extends GXAbstractComponentExecutor {
                 + GXBizScenario.asciiSafe(exactIdentity), HttpStatus.HTTP_NOT_FOUND);
     }
 
-    private <E> E locate(String extensionPointName, String uniqueIdentity) {
-        return cast(extensionRepository.findExtension(extensionPointName, uniqueIdentity).orElse(null));
+    private @Nullable GXExtensionPoint locate(String extensionPointName, String uniqueIdentity) {
+        return extensionRepository.findExtension(extensionPointName, uniqueIdentity).orElse(null);
     }
 
     @SuppressWarnings("unchecked")
-    private <E> E cast(@Nullable GXExtensionPoint extension) {
+    private <E> E cast(GXExtensionPoint extension) {
         return (E) extension;
     }
 

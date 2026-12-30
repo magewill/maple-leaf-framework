@@ -5,9 +5,11 @@ import cn.maple.extension.exception.GXExtensionException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,10 +42,13 @@ class GXExtensionRepositoryTest {
 
         repository.registerExtension(coordinate, first);
 
-        IllegalStateException failure = assertThrows(IllegalStateException.class,
+        GXExtensionException failure = assertThrows(GXExtensionException.class,
                 () -> repository.registerExtension(coordinate, second));
+        assertEquals(HttpStatus.HTTP_INTERNAL_ERROR, failure.getCode());
+        assertTrue(failure.getMessage().contains(coordinate.toString()));
         assertTrue(failure.getMessage().contains("existing=" + RepositoryTestExtension.class.getName()));
         assertTrue(failure.getMessage().contains("duplicate=" + AnotherRepositoryTestExtension.class.getName()));
+        assertTrue(failure.getMessage().chars().allMatch(character -> character < 128));
         assertSame(first, repository.findExtension(coordinate).orElseThrow());
     }
 
@@ -121,8 +126,31 @@ class GXExtensionRepositoryTest {
         assertEquals(0, repository.size());
         assertFalse(repository.findExtension(duplicate).isPresent());
         assertTrue(failure.getMessage().contains(GXBizScenario.valueOf("batchDuplicate").getUniqueIdentity()));
-        assertTrue(failure.getMessage().contains("existing=" + RepositoryTestExtension.class.getName()));
-        assertTrue(failure.getMessage().contains("duplicate=" + RepositoryTestExtension.class.getName()));
+        assertTrue(failure.getMessage().contains("within one registration batch"));
+        assertTrue(failure.getMessage().contains("implementation=" + RepositoryTestExtension.class.getName()));
+        assertTrue(failure.getMessage().chars().allMatch(character -> character < 128));
+    }
+
+    @Test
+    void getExtensionRepoReturnsSameImmutableSnapshotUntilNextWrite() {
+        GXExtensionRepository repository = new GXExtensionRepository();
+        GXExtensionCoordinate first = coordinate("snapshotFirst");
+        GXExtensionCoordinate second = coordinate("snapshotSecond");
+
+        assertSame(repository.getExtensionRepo(), repository.getExtensionRepo());
+        repository.registerExtension(first, new RepositoryTestExtension());
+        Map<GXExtensionCoordinate, GXExtensionPoint> beforeSecondWrite = repository.getExtensionRepo();
+        assertSame(beforeSecondWrite, repository.getExtensionRepo());
+        repository.registerExtension(second, new RepositoryTestExtension());
+        Map<GXExtensionCoordinate, GXExtensionPoint> afterSecondWrite = repository.getExtensionRepo();
+
+        assertNotSame(beforeSecondWrite, afterSecondWrite);
+        assertTrue(beforeSecondWrite.containsKey(first));
+        assertFalse(beforeSecondWrite.containsKey(second));
+        assertTrue(afterSecondWrite.containsKey(first));
+        assertTrue(afterSecondWrite.containsKey(second));
+        assertThrows(UnsupportedOperationException.class,
+                () -> afterSecondWrite.put(coordinate("snapshotMutation"), new RepositoryTestExtension()));
     }
 
     @Test

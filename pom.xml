@@ -48,7 +48,7 @@
         <aspectjweaver.version>1.9.27</aspectjweaver.version>
         <guava.version>33.8.0-jre</guava.version>
         <caffeine.version>3.3.1</caffeine.version>
-        <fastjson.version>2.0.66</fastjson.version>
+        <fastjson.version>2.0.67</fastjson.version>
         <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
         <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
         <spring-boot.version>4.2.1</spring-boot.version>
@@ -62,7 +62,7 @@
         <loadbalancer.version>5.1.1</loadbalancer.version>
         <seata.spring.boot.starter.version>2.7.0</seata.spring.boot.starter.version>
         <netty.version>4.2.17.Final</netty.version>
-        <elasticsearch.version>9.5.6</elasticsearch.version>
+        <elasticsearch.version>9.5.7</elasticsearch.version>
         <zstd-jni.version>1.5.7-7</zstd-jni.version>
         <antlr4-runtime.version>4.13.2</antlr4-runtime.version>
         <checker-qual.version>3.54.0</checker-qual.version>

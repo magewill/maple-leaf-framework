@@ -277,8 +277,32 @@ class GXExtensionRegisterTest {
         assertEquals(HttpStatus.HTTP_INTERNAL_ERROR, failure.getCode());
         assertEquals(0, extensionRepository.size());
         assertTrue(failure.getMessage().contains("sameBatch.#defaultUseCase#.scenarioA"));
-        assertTrue(failure.getMessage().contains("existing=" + SameBatchDuplicateExtension.class.getName()));
-        assertTrue(failure.getMessage().contains("duplicate=" + SameBatchDuplicateExtension.class.getName()));
+        assertTrue(failure.getMessage().contains("within one registration batch"));
+        assertTrue(failure.getMessage().contains("implementation=" + SameBatchDuplicateExtension.class.getName()));
+        assertTrue(isAscii(failure.getMessage()));
+    }
+
+    @Test
+    void invalidValueContainerDeclarationReportsValuesInFailureContext() {
+        GXExtensionException failure = assertThrows(GXExtensionException.class,
+                () -> extensionRegister.doRegistration(new BlankValueContainerExtension()));
+
+        assertTrue(failure.getMessage().contains(BlankValueContainerExtension.class.getName()));
+        assertTrue(failure.getMessage().contains("GXExtensions(value=["));
+        assertTrue(failure.getMessage().contains("bizId=["));
+        assertTrue(failure.getMessage().contains("bizId cannot be blank"));
+        assertTrue(isAscii(failure.getMessage()));
+        assertEquals(0, extensionRepository.size());
+    }
+
+    @Test
+    void explicitValueTakesPrecedenceOverCartesianAttributesInOneContainer() {
+        extensionRegister.doRegistration(new ValueAndCartesianContainerExtension());
+
+        assertEquals(1, extensionRepository.size());
+        assertSame(ValueAndCartesianContainerExtension.class, extensionRepository
+                .findExtension(coordinate(GXBizScenario.valueOf("valueOnly"))).orElseThrow().getClass());
+        assertFalse(extensionRepository.findExtension(coordinate(GXBizScenario.valueOf("cartOnly"))).isPresent());
     }
 
     @Test
@@ -498,6 +522,14 @@ class GXExtensionRegisterTest {
 
     @GXExtensions(bizId = {"sameBatch"}, scenario = {"scenarioA", "scenarioA"})
     private static class SameBatchDuplicateExtension implements RegisterTestExtPoint {
+    }
+
+    @GXExtensions(value = {@GXExtension(bizId = " ")})
+    private static class BlankValueContainerExtension implements RegisterTestExtPoint {
+    }
+
+    @GXExtensions(value = {@GXExtension(bizId = "valueOnly")}, bizId = {"cartOnly"})
+    private static class ValueAndCartesianContainerExtension implements RegisterTestExtPoint {
     }
 
     @GXExtension(bizId = "订单")

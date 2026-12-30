@@ -1,7 +1,6 @@
 package cn.maple.extension;
 
 import lombok.Getter;
-import org.jspecify.annotations.NullMarked;
 
 import java.io.InvalidObjectException;
 import java.io.Serial;
@@ -79,7 +78,6 @@ public final class GXBizScenario implements Serializable {
      * @throws NullPointerException when {@code uniqueIdentity} is {@code null}
      * @throws IllegalArgumentException when the identity is not exactly three non-blank segments
      */
-    @NullMarked
     public static GXBizScenario fromUniqueIdentity(String uniqueIdentity) {
         Objects.requireNonNull(uniqueIdentity, "uniqueIdentity cannot be null");
         int firstDot = uniqueIdentity.indexOf(DOT);
@@ -101,7 +99,6 @@ public final class GXBizScenario implements Serializable {
      * @param uniqueIdentity three dot separated segments: bizId.useCase.scenario
      * @throws IllegalArgumentException when the identity is not exactly three non-blank segments
      */
-    @NullMarked
     static void validateUniqueIdentity(String uniqueIdentity) {
         Objects.requireNonNull(uniqueIdentity, "uniqueIdentity cannot be null");
         int firstDot = uniqueIdentity.indexOf(DOT);
@@ -120,18 +117,27 @@ public final class GXBizScenario implements Serializable {
             throw new IllegalArgumentException("Biz scenario unique identity must contain 3 segments separated by '.', actual="
                     + segmentCount + ", value=" + asciiSafe(uniqueIdentity));
         }
-        if (uniqueIdentity.substring(0, firstDot).isBlank()) {
+        if (isBlankSegment(uniqueIdentity, 0, firstDot)) {
             throw new IllegalArgumentException("Biz scenario unique identity segment[1] cannot be blank, actual=3, value="
                     + asciiSafe(uniqueIdentity));
         }
-        if (uniqueIdentity.substring(firstDot + 1, secondDot).isBlank()) {
+        if (isBlankSegment(uniqueIdentity, firstDot + 1, secondDot)) {
             throw new IllegalArgumentException("Biz scenario unique identity segment[2] cannot be blank, actual=3, value="
                     + asciiSafe(uniqueIdentity));
         }
-        if (uniqueIdentity.substring(secondDot + 1).isBlank()) {
+        if (isBlankSegment(uniqueIdentity, secondDot + 1, uniqueIdentity.length())) {
             throw new IllegalArgumentException("Biz scenario unique identity segment[3] cannot be blank, actual=3, value="
                     + asciiSafe(uniqueIdentity));
         }
+    }
+
+    private static boolean isBlankSegment(String value, int start, int end) {
+        for (int index = start; index < end; index++) {
+            if (!Character.isWhitespace(value.charAt(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static String asciiSafe(String value) {
@@ -159,7 +165,11 @@ public final class GXBizScenario implements Serializable {
 
     @Override
     public int hashCode() {
-        return Objects.hash(bizId, useCase, scenario);
+        int result = 1;
+        result = 31 * result + bizId.hashCode();
+        result = 31 * result + useCase.hashCode();
+        result = 31 * result + scenario.hashCode();
+        return result;
     }
 
     @Override

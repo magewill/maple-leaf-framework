@@ -2,39 +2,36 @@ package cn.maple.extension;
 
 import cn.hutool.http.HttpStatus;
 import cn.maple.extension.exception.GXExtensionException;
-import org.jspecify.annotations.NullMarked;
 import org.springframework.stereotype.Component;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe repository for extension point implementations.
  * <p>
- * Reads are lock-free over a volatile snapshot whose published maps are never mutated again;
- * writes run under a private lock and publish a fully built new snapshot only after the whole
- * batch passes validation, so readers never observe a partially registered batch. No monitor of
- * this repository instance is used as a lock.
+ * Reads are lock-free over a volatile immutable snapshot that is never mutated after publication;
+ * writes run under a private lock, copy the snapshot, and publish a fully built new immutable
+ * snapshot only after the whole batch passes validation, so readers never observe a partially
+ * registered batch. No monitor of this repository instance is used as a lock.
  */
 @Component
 public class GXExtensionRepository {
     private final Object writeLock = new Object();
-    private volatile ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> extensionRepo = new ConcurrentHashMap<>();
+    private volatile Map<GXExtensionCoordinate, GXExtensionPoint> extensionRepo = Map.of();
 
     public Map<GXExtensionCoordinate, GXExtensionPoint> getExtensionRepo() {
-        return Map.copyOf(extensionRepo);
+        return extensionRepo;
     }
 
-    @NullMarked
     public Optional<GXExtensionPoint> findExtension(GXExtensionCoordinate coordinate) {
         Objects.requireNonNull(coordinate, "Extension coordinate cannot be null");
         return Optional.ofNullable(extensionRepo.get(coordinate));
     }
 
-    @NullMarked
     public Optional<GXExtensionPoint> findExtension(String extensionPoint, String bizScenario) {
         return findExtension(GXExtensionCoordinate.valueOf(extensionPoint, bizScenario));
     }
@@ -44,32 +41,30 @@ public class GXExtensionRepository {
         Objects.requireNonNull(extension, "Extension implementation cannot be null");
         validateExtensionType(coordinate, extension);
         synchronized (writeLock) {
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
+            Map<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
             GXExtensionPoint existing = current.get(coordinate);
             if (existing != null) {
-                throw coordinateAlreadyExists(coordinate, existing, extension);
+                throw duplicateRegistrationFailure(coordinate, existing, extension);
             }
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> updated = new ConcurrentHashMap<>(current);
+            Map<GXExtensionCoordinate, GXExtensionPoint> updated = new HashMap<>(current);
             updated.put(coordinate, extension);
-            extensionRepo = updated;
+            extensionRepo = Map.copyOf(updated);
         }
     }
 
-    @NullMarked
-    public Optional<GXExtensionPoint> registerExtensionIfAbsent(GXExtensionCoordinate coordinate,
-                                                                 GXExtensionPoint extension) {
+    public Optional<GXExtensionPoint> registerExtensionIfAbsent(GXExtensionCoordinate coordinate, GXExtensionPoint extension) {
         Objects.requireNonNull(coordinate, "Extension coordinate cannot be null");
         Objects.requireNonNull(extension, "Extension implementation cannot be null");
         validateExtensionType(coordinate, extension);
         synchronized (writeLock) {
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
+            Map<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
             GXExtensionPoint existing = current.get(coordinate);
             if (existing != null) {
                 return Optional.of(existing);
             }
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> updated = new ConcurrentHashMap<>(current);
+            Map<GXExtensionCoordinate, GXExtensionPoint> updated = new HashMap<>(current);
             updated.put(coordinate, extension);
-            extensionRepo = updated;
+            extensionRepo = Map.copyOf(updated);
             return Optional.empty();
         }
     }
@@ -96,32 +91,23 @@ public class GXExtensionRepository {
             validateExtensionType(coordinate, extension);
         }
         synchronized (writeLock) {
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
-            ConcurrentHashMap<GXExtensionCoordinate, GXExtensionPoint> updated = new ConcurrentHashMap<>(current);
+            Map<GXExtensionCoordinate, GXExtensionPoint> current = extensionRepo;
+            Map<GXExtensionCoordinate, GXExtensionPoint> updated = new HashMap<>(current);
             for (GXExtensionCoordinate coordinate : requestedCoordinates) {
                 GXExtensionPoint existing = current.get(coordinate);
                 if (existing != null) {
                     throw duplicateRegistrationFailure(coordinate, existing, extension);
                 }
                 if (updated.putIfAbsent(coordinate, extension) != null) {
-                    throw duplicateRegistrationFailure(coordinate, extension, extension);
+                    throw duplicateInBatchFailure(coordinate, extension);
                 }
             }
-            extensionRepo = updated;
+            extensionRepo = Map.copyOf(updated);
         }
     }
 
     public int size() {
         return extensionRepo.size();
-    }
-
-    private IllegalStateException coordinateAlreadyExists(GXExtensionCoordinate coordinate,
-                                                          GXExtensionPoint existing,
-                                                          GXExtensionPoint duplicate) {
-        return new IllegalStateException("Extension coordinate already exists: "
-                + GXBizScenario.asciiSafe(coordinate.toString()) + ", existing="
-                + GXBizScenario.asciiSafe(existing.getClass().getName()) + ", duplicate="
-                + GXBizScenario.asciiSafe(duplicate.getClass().getName()));
     }
 
     private GXExtensionException duplicateRegistrationFailure(GXExtensionCoordinate coordinate,
@@ -131,6 +117,14 @@ public class GXExtensionRepository {
                 + GXBizScenario.asciiSafe(coordinate.toString())
                 + ", existing=" + GXBizScenario.asciiSafe(existing.getClass().getName())
                 + ", duplicate=" + GXBizScenario.asciiSafe(duplicate.getClass().getName()),
+                HttpStatus.HTTP_INTERNAL_ERROR);
+    }
+
+    private GXExtensionException duplicateInBatchFailure(GXExtensionCoordinate coordinate,
+                                                         GXExtensionPoint extension) {
+        return new GXExtensionException("Duplicate extension coordinate within one registration batch for "
+                + GXBizScenario.asciiSafe(coordinate.toString())
+                + ", implementation=" + GXBizScenario.asciiSafe(extension.getClass().getName()),
                 HttpStatus.HTTP_INTERNAL_ERROR);
     }
 

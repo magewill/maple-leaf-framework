@@ -23,9 +23,11 @@ import java.util.TreeSet;
  */
 @Component
 public class GXExtensionBootstrap implements SmartInitializingSingleton {
+    @SuppressWarnings("NullAway.Init")
     @Resource
     private GXExtensionRegister extensionRegister;
 
+    @SuppressWarnings("NullAway.Init")
     @Resource
     private ApplicationContext applicationContext;
 

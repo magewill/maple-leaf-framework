@@ -17,8 +17,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.annotation.AliasFor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -48,6 +53,18 @@ class GXExtensionBootstrapTest {
                     assertThat(executor.execute(RepeatableStartupExtPoint.class,
                             GXBizScenario.valueOf("repeatB"),
                             RepeatableStartupExtPoint::name)).isEqualTo("repeatable");
+                });
+    }
+
+    @Test
+    void composedExtensionAnnotationIsDiscoveredDuringStartup() {
+        contextRunner.withUserConfiguration(ComposedExtensionConfig.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    GXExtensionExecutor executor = context.getBean(GXExtensionExecutor.class);
+                    assertThat(executor.execute(ComposedStartupExtPoint.class,
+                            GXBizScenario.valueOf("composedStartup"),
+                            ComposedStartupExtPoint::name)).isEqualTo("composed");
                 });
     }
 
@@ -314,6 +331,31 @@ class GXExtensionBootstrapTest {
     @Configuration
     @Import(RepeatableStartupExtension.class)
     static class RepeatableExtensionConfig {
+    }
+
+    interface ComposedStartupExtPoint extends GXExtensionPoint {
+        String name();
+    }
+
+    @Target(ElementType.TYPE)
+    @Retention(RetentionPolicy.RUNTIME)
+    @GXExtension
+    @interface ComposedGXExtension {
+        @AliasFor(annotation = GXExtension.class, attribute = "bizId")
+        String value() default GXBizScenario.DEFAULT_BIZ_ID;
+    }
+
+    @ComposedGXExtension("composedStartup")
+    static class ComposedStartupExtension implements ComposedStartupExtPoint {
+        @Override
+        public String name() {
+            return "composed";
+        }
+    }
+
+    @Configuration
+    @Import(ComposedStartupExtension.class)
+    static class ComposedExtensionConfig {
     }
 
     @GXExtension(bizId = "notExtensionPoint")

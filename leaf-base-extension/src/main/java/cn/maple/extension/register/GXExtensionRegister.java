@@ -9,7 +9,7 @@ import cn.maple.extension.GXExtensionRepository;
 import cn.maple.extension.GXExtensions;
 import cn.maple.extension.exception.GXExtensionException;
 import jakarta.annotation.Resource;
-import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.stereotype.Component;
@@ -32,6 +32,7 @@ import java.util.Set;
 public class GXExtensionRegister {
     public static final String EXTENSION_EXT_PT_NAMING = "ExtPoint";
 
+    @SuppressWarnings("NullAway.Init")
     @Resource
     private GXExtensionRepository extensionRepository;
 
@@ -67,7 +68,6 @@ public class GXExtensionRegister {
      * @return declared coordinates in declaration order
      * @throws GXExtensionException when the declaration is invalid or no coordinate can be resolved
      */
-    @NullMarked
     protected List<GXBizScenario> resolveBizScenarios(Class<?> extensionClz) {
         Objects.requireNonNull(extensionClz, "Extension class cannot be null");
 
@@ -106,18 +106,32 @@ public class GXExtensionRegister {
         return bizScenarios;
     }
 
-    private String describeDeclaration(Class<?> extensionClz, GXExtensions container) {
+    private String describeDeclaration(Class<?> extensionClz, @Nullable GXExtensions container) {
         if (container != null) {
+            if (container.value().length > 0) {
+                StringBuilder builder = new StringBuilder("GXExtensions(value=[");
+                for (int index = 0; index < container.value().length; index++) {
+                    if (index > 0) {
+                        builder.append(", ");
+                    }
+                    builder.append(describeExtension(container.value()[index]));
+                }
+                return builder.append("])").toString();
+            }
             return "GXExtensions(bizId=" + asciiSafe(Arrays.toString(container.bizId()))
                     + ", useCase=" + asciiSafe(Arrays.toString(container.useCase()))
                     + ", scenario=" + asciiSafe(Arrays.toString(container.scenario())) + ")";
         }
         GXExtension single = AnnotatedElementUtils.findMergedAnnotation(extensionClz, GXExtension.class);
         if (single != null) {
-            return "GXExtension(bizId=[" + asciiSafe(single.bizId()) + "], useCase=[" + asciiSafe(single.useCase())
-                    + "], scenario=[" + asciiSafe(single.scenario()) + "])";
+            return describeExtension(single);
         }
         return "GXExtension/GXExtensions(absent)";
+    }
+
+    private String describeExtension(GXExtension extension) {
+        return "GXExtension(bizId=[" + asciiSafe(extension.bizId()) + "], useCase=[" + asciiSafe(extension.useCase())
+                + "], scenario=[" + asciiSafe(extension.scenario()) + "])";
     }
 
     /**

@@ -6,7 +6,7 @@
 
 - 规则来源：`.specify/memory/constitution.md`（版本以该文件末尾 `Version` 为准）；本文件只写模块特有约束，通用规则引用宪法，不在此复制。
 - 装配方式：`AutoConfiguration.imports` 自动装配，下游引入依赖即生效。
-- 空值策略：新增包使用 `@NullMarked`；本模块历史 `@NullUnmarked` 包（`cn.maple.extension`、`cn.maple.extension.autoconfigure`、`cn.maple.extension.exception`、`cn.maple.extension.register`）保留，触碰时评估迁移，不得新增 `@NullUnmarked` 包。
+- 空值策略：全部包使用 `@NullMarked`（JSpecify），可空位置显式 `@Nullable`；Spring `@Resource` 注入字段使用 `@SuppressWarnings("NullAway.Init")`，不得新增 `@NullUnmarked` 包。
 
 ## 1. 模块定位
 
