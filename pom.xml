@@ -44,7 +44,7 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <lombok.version>1.18.48</lombok.version>
-        <hutool.version>5.8.48</hutool.version>
+        <hutool.version>5.9.0</hutool.version>
         <aspectjweaver.version>1.9.27</aspectjweaver.version>
         <guava.version>33.8.0-jre</guava.version>
         <caffeine.version>3.3.1</caffeine.version>
@@ -54,7 +54,7 @@
         <spring-boot.version>4.2.1</spring-boot.version>
         <spring-framework.version>7.1.1</spring-framework.version>
         <snakeyaml.version>2.7</snakeyaml.version>
-        <objenesis.version>3.6</objenesis.version>
+        <objenesis.version>3.7</objenesis.version>
         <jakarta.json-api.version>2.1.3</jakarta.json-api.version>
         <spring-cloud.version>2026.0.0</spring-cloud.version>
         <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
